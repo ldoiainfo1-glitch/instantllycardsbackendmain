@@ -53,7 +53,7 @@ export async function createInstallmentPaymentIntent(req: AuthRequest, res: Resp
     const amountPaise = Math.round(payAmount * 100);
 
     // Razorpay single-payment cap: ₹5,00,000 (50,00,000 paise)
-    const RAZORPAY_MAX_PAISE = 50_00_000;
+    const RAZORPAY_MAX_PAISE = 5_00_00_000;
     if (amountPaise > RAZORPAY_MAX_PAISE) {
       res.status(400).json({
         error: `Single payment cannot exceed ₹5,00,000. Please pay in smaller amounts.`,

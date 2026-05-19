@@ -22,6 +22,11 @@ import {
   deleteVoucher,
   createVoucherPaymentIntent,
   verifyVoucherPayment,
+  getSentOwnerTransfers,
+  settleOwnerTransferPending,
+  createOwnerTransferPaymentIntent,
+  verifyOwnerTransferPayment,
+  getOwnerTransferPayments,
 } from '../controllers/voucherController';
 import {
   createInstallmentPaymentIntent,
@@ -42,6 +47,21 @@ router.get('/all-claims', authenticate, h(getAllMyClaims));
 router.get('/:voucherId/claims', authenticate, h(getVoucherClaims));
 router.get('/created', authenticate, requireRole('business', 'admin'), h(getMyCreatedVouchers));
 router.get('/transfers', authenticate, h(getMyTransfers));
+router.get('/owner-transfers/sent', authenticate, h(getSentOwnerTransfers));
+router.post('/owner-transfers/:transferId/settle', authenticate, h(settleOwnerTransferPending));
+router.get('/owner-transfers/:transferId/payments', authenticate, h(getOwnerTransferPayments));
+router.post('/owner-transfers/:transferId/pay-intent', authenticate, h(createOwnerTransferPaymentIntent));
+router.post(
+  '/owner-transfers/:transferId/pay-verify',
+  authenticate,
+  [
+    body('razorpay_order_id').notEmpty(),
+    body('razorpay_payment_id').notEmpty(),
+    body('razorpay_signature').notEmpty(),
+  ],
+  validate,
+  h(verifyOwnerTransferPayment)
+);
 router.get('/:id', h(getVoucher));
 router.post(
   '/',
