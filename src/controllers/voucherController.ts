@@ -508,13 +508,25 @@ export async function transferVoucher(req: AuthRequest, res: Response): Promise<
  */
 export async function ownerTransferVoucher(req: AuthRequest, res: Response): Promise<void> {
   const id = paramInt(req.params.id);
-  const { recipient_phone, quantity: rawQuantity } = req.body;
+  const {
+    recipient_phone,
+    quantity: rawQuantity,
+    pay_now: rawPayNow,
+    pay_later: rawPayLater,
+    pay_barter: rawPayBarter,
+  } = req.body;
   const quantity = Math.max(1, Math.floor(Number(rawQuantity ?? 1)));
+  const payNow = Math.max(0, Number(rawPayNow ?? 0) || 0);
+  const payLater = Math.max(0, Number(rawPayLater ?? 0) || 0);
+  const payBarter = Math.max(0, Number(rawPayBarter ?? 0) || 0);
+  const totalAmount = payNow + payLater + payBarter;
 
   // Fetch voucher with promotion ownership info
   const voucher = await prisma.voucher.findUnique({
     where: { id },
-    include: { business_promotion: { select: { user_id: true } } },
+    include: {
+      business_promotion: { select: { user_id: true } },
+    },
   });
   if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
   if (voucher.status !== 'active') { res.status(400).json({ error: 'Voucher not active' }); return; }
@@ -588,6 +600,10 @@ export async function ownerTransferVoucher(req: AuthRequest, res: Response): Pro
           recipient_phone: normalizedRecipientPhone,
           quantity,
           is_owner_transfer: true,
+          pay_now: payNow,
+          pay_later: payLater,
+          pay_barter: payBarter,
+          total_amount: totalAmount,
         },
       });
     });
@@ -655,22 +671,43 @@ export async function getMyVouchers(req: AuthRequest, res: Response): Promise<vo
     orderBy: { claimed_at: 'desc' },
   });
 
-  // Detect which voucher_ids were gifted by the business owner to this user
+  // Detect which voucher_ids were gifted by the business owner to this user,
+  // and pull payment-split details from the latest matching VoucherTransfer.
   const voucherIds = claims.map((c) => c.voucher_id);
-  const ownerGiftedVoucherIds = new Set(
-    voucherIds.length > 0
-      ? (await prisma.voucherTransfer.findMany({
-          where: { recipient_id: req.user!.userId, is_owner_transfer: true, voucher_id: { in: voucherIds } },
-          select: { voucher_id: true },
-        })).map((t) => t.voucher_id)
-      : []
-  );
+  const ownerTransfersByVoucher = new Map<number, any>();
+  if (voucherIds.length > 0) {
+    const transfers = await prisma.voucherTransfer.findMany({
+      where: { recipient_id: req.user!.userId, is_owner_transfer: true, voucher_id: { in: voucherIds } },
+      orderBy: { transferred_at: 'desc' },
+      select: {
+        id: true,
+        voucher_id: true,
+        quantity: true,
+        pay_now: true,
+        pay_later: true,
+        pay_barter: true,
+        total_amount: true,
+        transferred_at: true,
+        sender: { select: { id: true, name: true, phone: true } },
+      },
+    });
+    // Keep only the latest transfer per voucher_id
+    for (const t of transfers) {
+      if (!ownerTransfersByVoucher.has(t.voucher_id)) {
+        ownerTransfersByVoucher.set(t.voucher_id, t);
+      }
+    }
+  }
 
-  res.json(claims.map((c: any) => ({
-    ...c,
-    is_owner_gifted: ownerGiftedVoucherIds.has(c.voucher_id),
-    voucher: decorateVoucher(c.voucher),
-  })));
+  res.json(claims.map((c: any) => {
+    const ot = ownerTransfersByVoucher.get(c.voucher_id) ?? null;
+    return {
+      ...c,
+      is_owner_gifted: !!ot,
+      owner_transfer: ot,
+      voucher: decorateVoucher(c.voucher),
+    };
+  }));
 }
 
 export async function getMyCreatedVouchers(req: AuthRequest, res: Response): Promise<void> {
@@ -1497,5 +1534,232 @@ export async function verifyVoucherPayment(req: AuthRequest, res: Response): Pro
   } catch (err) {
     console.error('[VOUCHER-VERIFY] Failed', err);
     res.status(500).json({ error: 'Failed to verify payment' });
+  }
+}
+
+/**
+ * GET /vouchers/owner-transfers/sent
+ * Returns owner-transfers made by the authenticated user (sender side).
+ * Used by Rajesh Modi (or any owner) to see pending settle amounts.
+ */
+export async function getSentOwnerTransfers(req: AuthRequest, res: Response): Promise<void> {
+  const transfers = await prisma.voucherTransfer.findMany({
+    where: { sender_id: req.user!.userId, is_owner_transfer: true },
+    orderBy: { transferred_at: 'desc' },
+    select: {
+      id: true,
+      voucher_id: true,
+      quantity: true,
+      pay_now: true,
+      pay_later: true,
+      pay_barter: true,
+      total_amount: true,
+      recipient_phone: true,
+      transferred_at: true,
+      voucher: { select: { id: true, title: true } },
+      recipient: { select: { id: true, name: true, phone: true } },
+    },
+  });
+  res.json(transfers);
+}
+
+/**
+ * POST /vouchers/owner-transfers/:transferId/settle
+ * Marks part (or all) of pay_later as paid by moving the amount from pay_later → pay_now.
+ * Body: { amount?: number }  — defaults to full pay_later balance.
+ * Allowed for both the sender and the recipient of the transfer.
+ */
+export async function settleOwnerTransferPending(req: AuthRequest, res: Response): Promise<void> {
+  const transferId = paramInt(req.params.transferId);
+  const requestedAmount = Number(req.body?.amount);
+
+  const transfer = await prisma.voucherTransfer.findUnique({ where: { id: transferId } });
+  if (!transfer) { res.status(404).json({ error: 'Transfer not found' }); return; }
+  if (!transfer.is_owner_transfer) { res.status(400).json({ error: 'Not an owner-transfer' }); return; }
+
+  const isSender = transfer.sender_id === req.user!.userId;
+  const isRecipient = transfer.recipient_id === req.user!.userId;
+  const isAdmin = req.user!.roles.includes('admin');
+  if (!isSender && !isRecipient && !isAdmin) {
+    res.status(403).json({ error: 'Not authorized to settle this transfer' });
+    return;
+  }
+
+  const pending = Number(transfer.pay_later ?? 0);
+  if (pending <= 0) { res.status(400).json({ error: 'Nothing pending to settle' }); return; }
+
+  const amount = Number.isFinite(requestedAmount) && requestedAmount > 0
+    ? Math.min(requestedAmount, pending)
+    : pending;
+
+  const updated = await prisma.voucherTransfer.update({
+    where: { id: transferId },
+    data: {
+      pay_later: { decrement: amount },
+      pay_now: { increment: amount },
+    },
+  });
+
+  res.json(updated);
+}
+
+/**
+ * POST /vouchers/owner-transfers/:transferId/pay-intent
+ * Creates a Razorpay order so the recipient can settle the pending (pay_later)
+ * amount of an owner-transfer. Body: { amount?: number } — defaults to full pay_later.
+ */
+export async function createOwnerTransferPaymentIntent(req: AuthRequest, res: Response): Promise<void> {
+  try {
+    const transferId = paramInt(req.params.transferId);
+    const requestedAmount = Number(req.body?.amount);
+
+    const transfer = await prisma.voucherTransfer.findUnique({
+      where: { id: transferId },
+      include: { voucher: { select: { id: true, title: true } } },
+    });
+    if (!transfer) { res.status(404).json({ error: 'Transfer not found' }); return; }
+    if (!transfer.is_owner_transfer) { res.status(400).json({ error: 'Not an owner-transfer' }); return; }
+
+    // Only the recipient may initiate a Razorpay payment to clear pending.
+    if (transfer.recipient_id !== req.user!.userId) {
+      res.status(403).json({ error: 'Only the recipient can pay this pending amount' });
+      return;
+    }
+
+    const pending = Number(transfer.pay_later ?? 0);
+    if (pending <= 0) { res.status(400).json({ error: 'Nothing pending to pay' }); return; }
+
+    const payAmount = Number.isFinite(requestedAmount) && requestedAmount > 0
+      ? Math.min(requestedAmount, pending)
+      : pending;
+    const amountPaise = Math.round(payAmount * 100);
+
+    const RAZORPAY_MAX_PAISE = 5_00_00_000; // ₹5,00,000 = 50,000,000 paise
+    if (amountPaise > RAZORPAY_MAX_PAISE) {
+      res.status(400).json({ error: 'Single payment cannot exceed ₹5,00,000. Please pay in smaller amounts.' });
+      return;
+    }
+
+    const order = await createRazorpayOrder({
+      amountPaise,
+      currency: 'INR',
+      receipt: `ot_${transferId}_${Date.now()}`,
+      notes: {
+        transfer_id: String(transferId),
+        user_id: String(req.user!.userId),
+        kind: 'owner_transfer_settle',
+      },
+    });
+
+    res.json({
+      key: getRazorpayPublicKey(),
+      order_id: order.id,
+      amount: amountPaise,
+      currency: 'INR',
+      transfer_id: transferId,
+      voucher_title: transfer.voucher?.title ?? null,
+      pay_amount: payAmount,
+    });
+  } catch (err) {
+    console.error('[OWNER-TRANSFER] Failed to create payment intent', err);
+    res.status(500).json({ error: 'Failed to create payment intent' });
+  }
+}
+
+/**
+ * POST /vouchers/owner-transfers/:transferId/pay-verify
+ * Verifies Razorpay signature and moves the paid amount from pay_later → pay_now.
+ * Body: { razorpay_order_id, razorpay_payment_id, razorpay_signature, amount }
+ */
+export async function verifyOwnerTransferPayment(req: AuthRequest, res: Response): Promise<void> {
+  try {
+    const transferId = paramInt(req.params.transferId);
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, amount } = req.body;
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      res.status(400).json({ error: 'Payment verification fields are required' });
+      return;
+    }
+
+    const isValid = verifyRazorpaySignature({
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: razorpay_payment_id,
+      razorpaySignature: razorpay_signature,
+    });
+    if (!isValid) {
+      res.status(400).json({ error: 'Invalid payment signature' });
+      return;
+    }
+
+    const transfer = await prisma.voucherTransfer.findUnique({ where: { id: transferId } });
+    if (!transfer) { res.status(404).json({ error: 'Transfer not found' }); return; }
+    if (!transfer.is_owner_transfer) { res.status(400).json({ error: 'Not an owner-transfer' }); return; }
+    if (transfer.recipient_id !== req.user!.userId) {
+      res.status(403).json({ error: 'Only the recipient can verify this payment' });
+      return;
+    }
+
+    const pending = Number(transfer.pay_later ?? 0);
+    if (pending <= 0) { res.status(400).json({ error: 'Nothing pending to settle' }); return; }
+
+    const paidAmount = Math.min(Number(amount) || pending, pending);
+
+    const [, updated] = await prisma.$transaction([
+      prisma.ownerTransferPayment.create({
+        data: {
+          transfer_id: transferId,
+          amount: paidAmount,
+          razorpay_order_id,
+          razorpay_payment_id,
+        },
+      }),
+      prisma.voucherTransfer.update({
+        where: { id: transferId },
+        data: {
+          pay_later: { decrement: paidAmount },
+          pay_now: { increment: paidAmount },
+        },
+      }),
+    ]);
+
+    res.json({ success: true, transfer: updated, paid_amount: paidAmount });
+  } catch (err) {
+    console.error('[OWNER-TRANSFER] Failed to verify payment', err);
+    res.status(500).json({ error: 'Failed to verify payment' });
+  }
+}
+
+/**
+ * GET /vouchers/owner-transfers/:transferId/payments
+ * Returns the Razorpay payment history for an owner-transfer.
+ * Allowed for sender, recipient, or admin.
+ */
+export async function getOwnerTransferPayments(req: AuthRequest, res: Response): Promise<void> {
+  try {
+    const transferId = paramInt(req.params.transferId);
+
+    const transfer = await prisma.voucherTransfer.findUnique({
+      where: { id: transferId },
+      select: { id: true, sender_id: true, recipient_id: true, is_owner_transfer: true },
+    });
+    if (!transfer) { res.status(404).json({ error: 'Transfer not found' }); return; }
+    if (!transfer.is_owner_transfer) { res.status(400).json({ error: 'Not an owner-transfer' }); return; }
+
+    const userId = req.user!.userId;
+    const role = (req.user as any)?.role;
+    if (transfer.sender_id !== userId && transfer.recipient_id !== userId && role !== 'admin') {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+
+    const payments = await prisma.ownerTransferPayment.findMany({
+      where: { transfer_id: transferId },
+      orderBy: { paid_at: 'desc' },
+    });
+
+    res.json(payments);
+  } catch (err) {
+    console.error('[OWNER-TRANSFER] Failed to load payment history', err);
+    res.status(500).json({ error: 'Failed to load payment history' });
   }
 }

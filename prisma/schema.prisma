@@ -55,6 +55,8 @@ model User {
   contacts                   Contact[]              @relation("ContactOwner")
   enquiries                  Enquiry[]              @relation("EnquiryUser")
   event_registrations        EventRegistration[]
+  event_staff_invites_sent   EventStaff[]           @relation("EventStaffInviter")
+  event_staff_roles          EventStaff[]           @relation("EventStaffUser")
   event_waitlist             EventWaitlist[]
   favorites                  Favorite[]
   feedbacks                  Feedback[]             @relation("FeedbackUser")
@@ -101,8 +103,6 @@ model User {
   voucher_transfer_logs_from VoucherTransferLog[]   @relation("VoucherTransferLogFrom")
   voucher_transfer_logs_to   VoucherTransferLog[]   @relation("VoucherTransferLogTo")
   ad_campaigns               AdCampaign[]           @relation("UserAdCampaigns")
-  event_staff_roles          EventStaff[]           @relation("EventStaffUser")
-  event_staff_invites_sent   EventStaff[]           @relation("EventStaffInviter")
 }
 
 model Profile {
@@ -221,8 +221,8 @@ model Booking {
   legacy_id             String?            @unique
   user_id               Int
   business_id           Int?
-  business_promotion_id Int?
   business_name         String
+  mode                  BookingMode
   booking_date          DateTime
   booking_time          String
   customer_name         String
@@ -230,15 +230,15 @@ model Booking {
   notes                 String?
   status                BookingStatus      @default(pending)
   created_at            DateTime           @default(now())
+  business_promotion_id Int?
   business              BusinessCard?      @relation(fields: [business_id], references: [id], onDelete: Cascade)
-  business_promotion    BusinessPromotion? @relation("BusinessPromotionBookings", fields: [business_promotion_id], references: [id], onDelete: SetNull)
+  business_promotion    BusinessPromotion? @relation("BusinessPromotionBookings", fields: [business_promotion_id], references: [id])
   user                  User               @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([business_id])
-  @@index([business_promotion_id])
+  @@index([business_promotion_id], where: raw("(business_promotion_id IS NOT NULL)"))
   @@index([user_id])
   @@index([created_at])
-  @@index([business_promotion_id], map: "Booking_business_promotion_id_not_null_idx", where: raw("(business_promotion_id IS NOT NULL)"))
 }
 
 model Review {
@@ -246,97 +246,96 @@ model Review {
   legacy_id             String?            @unique
   user_id               Int
   business_id           Int?
-  business_promotion_id Int?
   rating                Int
   comment               String?
   photo_url             String?
   created_at            DateTime           @default(now())
+  business_promotion_id Int?
   business              BusinessCard?      @relation(fields: [business_id], references: [id], onDelete: Cascade)
-  business_promotion    BusinessPromotion? @relation("BusinessPromotionReviews", fields: [business_promotion_id], references: [id], onDelete: SetNull)
+  business_promotion    BusinessPromotion? @relation("BusinessPromotionReviews", fields: [business_promotion_id], references: [id])
   user                  User               @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  @@index([business_id])
-  @@index([business_promotion_id])
-  @@index([business_promotion_id], map: "Review_business_promotion_id_not_null_idx", where: raw("(business_promotion_id IS NOT NULL)"))
+  @@index([business_promotion_id], where: raw("(business_promotion_id IS NOT NULL)"))
 }
 
 model Voucher {
-  id                    Int                  @id @default(autoincrement())
-  legacy_id             String?              @unique
-  business_id           Int?
-  business_promotion_id Int
-  business_name         String
-  title                 String
-  subtitle              String?
-  description           String?
-  discount_type         String
-  discount_value        Float
-  code                  String?              @unique
-  allows_installment    Boolean              @default(false)
-  upfront_amount        Decimal?             @db.Decimal(10, 2)
-  what_we_do            String?
-  website               String?
-  instagram             String?
-  facebook              String?
-  youtube               String?
-  addresses             String[]             @default([])
+  id                     Int                  @id @default(autoincrement())
+  legacy_id              String?              @unique
+  business_id            Int?
+  business_name          String
+  title                  String
+  description            String?
+  discount_type          String
+  discount_value         Float
+  code                   String?              @unique
+  max_claims             Int?
+  claimed_count          Int                  @default(0)
+  expires_at             DateTime?
+  status                 String               @default("active")
+  created_at             DateTime             @default(now())
+  updated_at             DateTime             @updatedAt
+  owner_user_id          Int?
+  original_owner_id      Int?
+  voucher_number         String?
+  mrp                    Float?
+  issue_date             DateTime?
+  expiry_date            DateTime?
+  redeemed_status        String?
+  voucher_images         String[]             @default([])
+  product_video_link     String?
+  redeemed_at            DateTime?
+  max_uses               Int?
+  remaining_uses         Int?
+  company_logo           String?
+  company_name           String?
+  phone_number           String?
+  address                String?
+  amount                 Float?
+  discount_percentage    Float?
+  validity               String?
+  voucher_image          String?
+  min_vouchers_required  Int?
+  template_id            Int?
+  is_published           Boolean?
+  published_at           DateTime?
+  created_by_admin_id    Int?
+  source                 String?
+  transferred_from_id    Int?
+  transferred_at         DateTime?
+  business_promotion_id  Int
+  min_claim              Int?                 @default(1)
+  what_we_do             String?
+  website                String?
+  voucher_banner         String?
+  subtitle               String?
+  allows_installment     Boolean              @default(false)
+  upfront_amount         Decimal?             @db.Decimal(10, 2)
+  terms                  String?
+  city                   String?
+  pincode                String?
+  instagram              String?
   marketed_by_instantlly Boolean              @default(false)
-  voucher_start_no      Int?
-  voucher_end_no        Int?
-  voucher_banner        String?
-  max_claims            Int?
-  claimed_count         Int                  @default(0)
-  expires_at            DateTime?
-  status                String               @default("active")
-  created_at            DateTime             @default(now())
-  updated_at            DateTime             @updatedAt
-  owner_user_id         Int?
-  original_owner_id     Int?
-  voucher_number        String?
-  mrp                   Float?
-  issue_date            DateTime?
-  expiry_date           DateTime?
-  redeemed_status       String?
-  voucher_images        String[]             @default([])
-  product_video_link    String?
-  redeemed_at           DateTime?
-  max_uses              Int?
-  remaining_uses        Int?
-  company_logo          String?
-  company_name          String?
-  phone_number          String?
-  address               String?
-  city                  String?
-  pincode               String?
-  amount                Float?
-  discount_percentage   Float?
-  validity              String?
-  terms                 String?
-  voucher_image         String?
-  min_vouchers_required Int?
-  template_id           Int?
-  is_published          Boolean?
-  published_at          DateTime?
-  created_by_admin_id   Int?
-  source                String?
-  transferred_from_id   Int?
-  transferred_at        DateTime?
-  ad_payment_orders     AdPaymentOrder[]     @relation("VoucherAdPaymentOrders")
-  mlm_transfers         MlmTransfer[]        @relation("VoucherMlmTransfers")
-  promotion_orders      PromotionOrder[]     @relation("VoucherPromotionOrders")
-  special_credits       SpecialCredit[]      @relation("VoucherSpecialCredits")
-  business              BusinessCard?        @relation(fields: [business_id], references: [id])
-  business_promotion    BusinessPromotion    @relation(fields: [business_promotion_id], references: [id])
-  created_by_admin      User?                @relation("VoucherAdmin", fields: [created_by_admin_id], references: [id])
-  original_owner        User?                @relation("VoucherOriginalOwner", fields: [original_owner_id], references: [id])
-  owner_user            User?                @relation("VoucherOwner", fields: [owner_user_id], references: [id])
-  template              Voucher?             @relation("VoucherTemplate", fields: [template_id], references: [id])
-  derived_vouchers      Voucher[]            @relation("VoucherTemplate")
-  transferred_from      User?                @relation("VoucherTransferredFrom", fields: [transferred_from_id], references: [id])
-  claims                VoucherClaim[]
-  voucher_redemptions   VoucherRedemption[]
-  transfers             VoucherTransfer[]
-  voucher_transfer_logs VoucherTransferLog[]
+  voucher_start_no       Int?
+  voucher_end_no         Int?
+  facebook               String?
+  addresses              String[]             @default([])
+  youtube                String?
+  ad_payment_orders      AdPaymentOrder[]     @relation("VoucherAdPaymentOrders")
+  mlm_transfers          MlmTransfer[]        @relation("VoucherMlmTransfers")
+  promotion_orders       PromotionOrder[]     @relation("VoucherPromotionOrders")
+  special_credits        SpecialCredit[]      @relation("VoucherSpecialCredits")
+  business               BusinessCard?        @relation(fields: [business_id], references: [id])
+  business_promotion     BusinessPromotion    @relation(fields: [business_promotion_id], references: [id])
+  created_by_admin       User?                @relation("VoucherAdmin", fields: [created_by_admin_id], references: [id])
+  original_owner         User?                @relation("VoucherOriginalOwner", fields: [original_owner_id], references: [id])
+  owner_user             User?                @relation("VoucherOwner", fields: [owner_user_id], references: [id])
+  template               Voucher?             @relation("VoucherTemplate", fields: [template_id], references: [id])
+  derived_vouchers       Voucher[]            @relation("VoucherTemplate")
+  transferred_from       User?                @relation("VoucherTransferredFrom", fields: [transferred_from_id], references: [id])
+  claims                 VoucherClaim[]
+  voucher_redemptions    VoucherRedemption[]
+  transfers              VoucherTransfer[]
+  voucher_transfer_logs  VoucherTransferLog[]
 
   @@index([business_id])
   @@index([business_promotion_id])
@@ -353,19 +352,20 @@ model VoucherClaim {
   claimed_at           DateTime             @default(now())
   redeemed_at          DateTime?
   status               String               @default("active")
-  quantity             Int                  @default(1)
-  redeemed_count       Int                  @default(0)
   remaining_balance    Decimal?             @db.Decimal(10, 2)
-  paid_amount          Decimal?             @db.Decimal(10, 2)
   installment_deadline DateTime?
   installment_status   String?
+  paid_amount          Decimal?             @db.Decimal(10, 2)
+  quantity             Int                  @default(1)
+  redeemed_count       Int                  @default(0)
+  installment_payments InstallmentPayment[]
   user                 User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
   voucher              Voucher              @relation(fields: [voucher_id], references: [id], onDelete: Cascade)
-  installment_payments InstallmentPayment[]
 
   @@unique([user_id, voucher_id])
   @@index([voucher_id, status])
   @@index([voucher_id, user_id, status])
+  @@index([installment_status, installment_deadline])
 }
 
 model InstallmentPayment {
@@ -375,32 +375,48 @@ model InstallmentPayment {
   paid_at             DateTime     @default(now())
   razorpay_order_id   String
   razorpay_payment_id String
-  claim               VoucherClaim @relation(fields: [claim_id], references: [id], onDelete: Cascade)
+  claim               VoucherClaim @relation(fields: [claim_id], references: [id])
 
   @@index([claim_id])
 }
 
 model VoucherTransfer {
-  id                Int      @id @default(autoincrement())
-  legacy_id         String?  @unique
+  id                Int                    @id @default(autoincrement())
+  legacy_id         String?                @unique
   voucher_id        Int
   sender_id         Int
   recipient_id      Int
   sender_phone      String
   recipient_phone   String
-  quantity          Int      @default(1)
-  is_owner_transfer Boolean  @default(false)
-  transferred_at    DateTime @default(now())
-  recipient         User     @relation("recipient", fields: [recipient_id], references: [id], onDelete: Cascade)
-  sender            User     @relation("sender", fields: [sender_id], references: [id], onDelete: Cascade)
-  voucher           Voucher  @relation(fields: [voucher_id], references: [id], onDelete: Cascade)
+  transferred_at    DateTime               @default(now())
+  quantity          Int                    @default(1)
+  is_owner_transfer Boolean                @default(false)
+  pay_now           Float                  @default(0)
+  pay_later         Float                  @default(0)
+  pay_barter        Float                  @default(0)
+  total_amount      Float                  @default(0)
+  payments          OwnerTransferPayment[]
+  recipient         User                   @relation("recipient", fields: [recipient_id], references: [id], onDelete: Cascade)
+  sender            User                   @relation("sender", fields: [sender_id], references: [id], onDelete: Cascade)
+  voucher           Voucher                @relation(fields: [voucher_id], references: [id], onDelete: Cascade)
+}
+
+model OwnerTransferPayment {
+  id                  Int             @id @default(autoincrement())
+  transfer_id         Int
+  amount              Decimal         @db.Decimal(10, 2)
+  paid_at             DateTime        @default(now())
+  razorpay_order_id   String
+  razorpay_payment_id String
+  transfer            VoucherTransfer @relation(fields: [transfer_id], references: [id], onDelete: Cascade)
+
+  @@index([transfer_id])
 }
 
 model Event {
   id                    Int                 @id @default(autoincrement())
   legacy_id             String?             @unique
   business_id           Int?
-  business_promotion_id Int?
   title                 String
   description           String?
   date                  DateTime
@@ -412,10 +428,10 @@ model Event {
   attendee_count        Int                 @default(0)
   status                String              @default("active")
   created_at            DateTime            @default(now())
-  // Admin-upload fields
+  business_promotion_id Int?
   sr_no                 Int?
-  start_date            DateTime?
-  end_date              DateTime?
+  start_date            DateTime?           @db.Date
+  end_date              DateTime?           @db.Date
   days                  Int?
   city                  String?
   state                 String?
@@ -424,103 +440,87 @@ model Event {
   venue                 String?
   category              String?
   is_free               Boolean             @default(true)
-  price                 Float               @default(0)
+  price                 Decimal             @default(0) @db.Decimal
   is_featured           Boolean             @default(false)
   organizer_name        String?
   uploaded_by_admin     Boolean             @default(false)
-  // Phase 1 platform upgrade — additive only, all nullable / defaulted
   is_legacy             Boolean             @default(false)
   cancelled_at          DateTime?
   cancellation_reason   String?
   views_count           Int                 @default(0)
-  // Phase 5 — reminder dispatch flags (per-event, set once)
   reminder_24h_sent_at  DateTime?
   reminder_2h_sent_at   DateTime?
-  // Media
   company_logo          String?
-  venue_images          String[]
-  // Recurring events
-  recurrence_rule       String?   // JSON: {"freq":"weekly","days":["TUE"],"interval":1}
+  venue_images          String[]            @default([])
+  recurrence_rule       String?
   recurrence_ends_at    DateTime?
-  parent_event_id       Int?      // set on occurrence rows; null on parent
-  parent_event          Event?    @relation("EventOccurrences", fields: [parent_event_id], references: [id], onDelete: Cascade)
-  occurrences           Event[]   @relation("EventOccurrences")
-  business              BusinessCard?       @relation(fields: [business_id], references: [id], onDelete: SetNull)
+  parent_event_id       Int?
+  business              BusinessCard?       @relation(fields: [business_id], references: [id])
   business_promotion    BusinessPromotion?  @relation("BusinessPromotionEvents", fields: [business_promotion_id], references: [id], onDelete: Cascade)
-  registrations         EventRegistration[]
-  ticket_tiers          EventTicketTier[]
-  waitlist              EventWaitlist[]
-  // Multi-day agenda
+  parent_event          Event?              @relation("EventOccurrences", fields: [parent_event_id], references: [id], onDelete: Cascade)
+  occurrences           Event[]             @relation("EventOccurrences")
   agenda_days           EventDay[]
+  registrations         EventRegistration[]
   agenda_sessions       EventSession[]
   speakers              EventSpeaker[]
   staff                 EventStaff[]
+  ticket_tiers          EventTicketTier[]
+  waitlist              EventWaitlist[]
 
   @@index([business_promotion_id])
   @@index([business_promotion_id, status])
-  @@index([uploaded_by_admin])
-  @@index([city])
-  @@index([state])
   @@index([parent_event_id])
+  @@index([city], map: "idx_event_city")
+  @@index([state], map: "idx_event_state")
+  @@index([uploaded_by_admin], map: "idx_event_uploaded_by_admin")
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Event staff: co-organizers (full edit, no delete) and scanners (scan-only).
-// invited_by is the event owner's user_id.
-// ─────────────────────────────────────────────────────────────────────────────
 model EventStaff {
-  id          Int      @id @default(autoincrement())
-  event_id    Int
-  user_id     Int
-  role        String   // "co_organizer" | "scanner"
-  invited_by  Int
-  created_at  DateTime @default(now())
-
-  event       Event    @relation(fields: [event_id], references: [id], onDelete: Cascade)
-  user        User     @relation("EventStaffUser", fields: [user_id], references: [id], onDelete: Cascade)
-  inviter     User     @relation("EventStaffInviter", fields: [invited_by], references: [id], onDelete: Cascade)
+  id         Int      @id @default(autoincrement())
+  event_id   Int
+  user_id    Int
+  role       String
+  invited_by Int
+  created_at DateTime @default(now())
+  event      Event    @relation(fields: [event_id], references: [id], onDelete: Cascade)
+  inviter    User     @relation("EventStaffInviter", fields: [invited_by], references: [id])
+  user       User     @relation("EventStaffUser", fields: [user_id], references: [id], onDelete: Cascade)
 
   @@unique([event_id, user_id])
   @@index([user_id])
   @@index([event_id])
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Multi-day event structure: days, sessions, speakers, and the many-to-many
-// relation between sessions and speakers (e.g. an "AI Panel" with 3 panelists).
-//
-// All optional / additive — single-day events stay untouched.
-// ─────────────────────────────────────────────────────────────────────────────
 model EventDay {
-  id          Int            @id @default(autoincrement())
-  event_id    Int
-  day_number  Int            // 1, 2, 3 …
-  date        DateTime       // calendar date for this day
-  title       String?        // optional theme e.g. "Workshops Day"
-  created_at  DateTime       @default(now())
-  updated_at  DateTime       @updatedAt
-  event       Event          @relation(fields: [event_id], references: [id], onDelete: Cascade)
-  sessions    EventSession[]
+  id         Int            @id @default(autoincrement())
+  event_id   Int
+  day_number Int
+  date       DateTime
+  title      String?
+  created_at DateTime       @default(now())
+  updated_at DateTime       @updatedAt
+  event      Event          @relation(fields: [event_id], references: [id], onDelete: Cascade)
+  sessions   EventSession[]
 
   @@unique([event_id, day_number])
   @@index([event_id])
 }
 
 model EventSession {
-  id           Int                    @id @default(autoincrement())
+  id           Int                   @id @default(autoincrement())
   event_id     Int
   day_id       Int
   title        String
   description  String?
-  start_time   DateTime               // absolute timestamp (date + time)
+  start_time   DateTime
   end_time     DateTime
-  session_type String                 @default("session") // keynote|panel|workshop|break|networking|session
-  location     String?                // optional track / room name
-  sort_order   Int                    @default(0)
-  created_at   DateTime               @default(now())
-  updated_at   DateTime               @updatedAt
-  event        Event                  @relation(fields: [event_id], references: [id], onDelete: Cascade)
-  day          EventDay               @relation(fields: [day_id], references: [id], onDelete: Cascade)
+  session_type String                @default("session")
+  location     String?
+  sort_order   Int                   @default(0)
+  created_at   DateTime              @default(now())
+  updated_at   DateTime              @updatedAt
+  day          EventDay              @relation(fields: [day_id], references: [id], onDelete: Cascade)
+  event        Event                 @relation(fields: [event_id], references: [id], onDelete: Cascade)
   speakers     EventSessionSpeaker[]
 
   @@index([event_id])
@@ -528,21 +528,21 @@ model EventSession {
 }
 
 model EventSpeaker {
-  id           Int                    @id @default(autoincrement())
+  id           Int                   @id @default(autoincrement())
   event_id     Int
   name         String
-  title        String?                // job title e.g. "Head of AI"
+  title        String?
   company      String?
   bio          String?
   photo_url    String?
   linkedin_url String?
   twitter_url  String?
   website_url  String?
-  sort_order   Int                    @default(0)
-  created_at   DateTime               @default(now())
-  updated_at   DateTime               @updatedAt
-  event        Event                  @relation(fields: [event_id], references: [id], onDelete: Cascade)
+  sort_order   Int                   @default(0)
+  created_at   DateTime              @default(now())
+  updated_at   DateTime              @updatedAt
   sessions     EventSessionSpeaker[]
+  event        Event                 @relation(fields: [event_id], references: [id], onDelete: Cascade)
 
   @@index([event_id])
 }
@@ -550,7 +550,7 @@ model EventSpeaker {
 model EventSessionSpeaker {
   session_id Int
   speaker_id Int
-  role       String       @default("speaker") // speaker | moderator | host
+  role       String       @default("speaker")
   session    EventSession @relation(fields: [session_id], references: [id], onDelete: Cascade)
   speaker    EventSpeaker @relation(fields: [speaker_id], references: [id], onDelete: Cascade)
 
@@ -559,34 +559,33 @@ model EventSessionSpeaker {
 }
 
 model EventRegistration {
-  id                Int      @id @default(autoincrement())
-  legacy_id         String?  @unique
+  id                Int              @id @default(autoincrement())
+  legacy_id         String?          @unique
   event_id          Int
   user_id           Int
-  ticket_count      Int      @default(1)
-  cancelled_count   Int      @default(0) // Number of tickets cancelled (partial refund support)
-  registered_at     DateTime @default(now())
+  ticket_count      Int              @default(1)
+  registered_at     DateTime         @default(now())
   qr_code           String?
-  payment_status    String   @default("not_required")
+  payment_status    String           @default("not_required")
   payment_order_id  String?
   payment_id        String?
   payment_signature String?
   amount_paid       Float?
-  // Phase 1 — additive
   ticket_tier_id    Int?
-  checked_in        Boolean  @default(false)
+  checked_in        Boolean          @default(false)
   checked_in_at     DateTime?
   checked_in_by     Int?
   cancelled_at      DateTime?
-  refund_status     String?  // null | requested | processing | refunded | failed
+  refund_status     String?
   refund_id         String?
   refund_amount     Float?
-  event             Event             @relation(fields: [event_id], references: [id], onDelete: Cascade)
-  user              User              @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  ticket_tier       EventTicketTier?  @relation(fields: [ticket_tier_id], references: [id], onDelete: SetNull)
+  cancelled_count   Int              @default(0)
+  event             Event            @relation(fields: [event_id], references: [id], onDelete: Cascade)
+  ticket_tier       EventTicketTier? @relation(fields: [ticket_tier_id], references: [id])
+  user              User             @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  // Changed from (user_id, event_id) to allow buying multiple tiers for the same event
-  @@unique([user_id, event_id, ticket_tier_id], name: "EventRegistration_user_event_tier_unique")
+  @@unique([user_id, event_id, ticket_tier_id], name: "EventRegistration_user_event_tier_unique", map: "EventRegistration_user_event_tier_unique")
+  @@unique([user_id, event_id], map: "EventRegistration_user_event_unique")
   @@index([payment_id])
   @@index([payment_order_id])
   @@index([qr_code])
@@ -595,57 +594,57 @@ model EventRegistration {
 }
 
 model EventTicketTier {
-  id              Int                 @id @default(autoincrement())
-  event_id        Int
-  name            String              // e.g. "VIP", "Early Bird", "General"
-  description     String?
-  price           Float               @default(0)
-  currency        String              @default("INR")
-  quantity_total  Int?                // null = unlimited
-  quantity_sold   Int                 @default(0)
-  sort_order      Int                 @default(0)
-  is_active       Boolean             @default(true)
-  sale_starts_at  DateTime?
-  sale_ends_at    DateTime?
-  min_per_order   Int                 @default(1)
-  max_per_order   Int                 @default(10)
-  created_at      DateTime            @default(now())
-  updated_at      DateTime            @updatedAt
-  event           Event               @relation(fields: [event_id], references: [id], onDelete: Cascade)
-  registrations   EventRegistration[]
+  id             Int                 @id @default(autoincrement())
+  event_id       Int
+  name           String
+  description    String?
+  price          Float               @default(0)
+  currency       String              @default("INR")
+  quantity_total Int?
+  quantity_sold  Int                 @default(0)
+  sort_order     Int                 @default(0)
+  is_active      Boolean             @default(true)
+  sale_starts_at DateTime?
+  sale_ends_at   DateTime?
+  min_per_order  Int                 @default(1)
+  max_per_order  Int                 @default(10)
+  created_at     DateTime            @default(now())
+  updated_at     DateTime            @default(now()) @updatedAt
+  registrations  EventRegistration[]
+  event          Event               @relation(fields: [event_id], references: [id], onDelete: Cascade)
 
   @@index([event_id])
   @@index([event_id, is_active])
 }
 
 model EventWaitlist {
-  id            Int       @id @default(autoincrement())
-  event_id      Int
-  user_id       Int
-  ticket_count  Int       @default(1)
-  position      Int
-  status        String    @default("waiting") // waiting | promoted | expired | cancelled
-  notified_at   DateTime?
-  promoted_at   DateTime?
-  expires_at    DateTime?
-  created_at    DateTime  @default(now())
-  event         Event     @relation(fields: [event_id], references: [id], onDelete: Cascade)
-  user          User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  id           Int       @id @default(autoincrement())
+  event_id     Int
+  user_id      Int
+  ticket_count Int       @default(1)
+  position     Int
+  status       String    @default("waiting")
+  notified_at  DateTime?
+  promoted_at  DateTime?
+  expires_at   DateTime?
+  created_at   DateTime  @default(now())
+  event        Event     @relation(fields: [event_id], references: [id], onDelete: Cascade)
+  user         User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@unique([event_id, user_id])
   @@index([event_id, status, position])
 }
 
 model RazorpayWebhookEvent {
-  id           Int      @id @default(autoincrement())
-  event_id     String   @unique // Razorpay's x-razorpay-event-id header
-  event_type   String   // e.g. payment.captured, payment.failed, refund.created
+  id           Int       @id @default(autoincrement())
+  event_id     String    @unique
+  event_type   String
   payload      Json?
-  status       String   @default("received") // received | processed | failed
-  processed    Boolean  @default(false)
+  processed    Boolean   @default(false)
   processed_at DateTime?
   error        String?
-  received_at  DateTime @default(now())
+  received_at  DateTime  @default(now())
+  status       String    @default("received")
 
   @@index([event_type, processed])
   @@index([status])
@@ -792,15 +791,15 @@ model Lead {
   id                    Int                @id @default(autoincrement())
   legacy_id             String?            @unique
   business_id           Int?
-  business_promotion_id Int?
   customer_name         String
   customer_phone        String?
   customer_email        String?
   message               String?
   status                LeadStatus         @default(new)
   created_at            DateTime           @default(now())
+  business_promotion_id Int?
   business              BusinessCard?      @relation(fields: [business_id], references: [id], onDelete: Cascade)
-  business_promotion    BusinessPromotion? @relation("BusinessPromotionLeads", fields: [business_promotion_id], references: [id], onDelete: SetNull)
+  business_promotion    BusinessPromotion? @relation("BusinessPromotionLeads", fields: [business_promotion_id], references: [id])
 
   @@index([business_promotion_id])
 }
@@ -1086,11 +1085,11 @@ model GroupMember {
   user_id      Int
   role         String   @default("member")
   is_muted     Boolean  @default(false)
-  unread_count Int      @default(0)
   created_at   DateTime @default(now())
   updated_at   DateTime @updatedAt
-  group      Group    @relation("GroupMembers", fields: [group_id], references: [id], onDelete: Cascade)
-  user       User     @relation("GroupMemberUser", fields: [user_id], references: [id], onDelete: Cascade)
+  unread_count Int      @default(0)
+  group        Group    @relation("GroupMembers", fields: [group_id], references: [id], onDelete: Cascade)
+  user         User     @relation("GroupMemberUser", fields: [user_id], references: [id], onDelete: Cascade)
 
   @@unique([group_id, user_id])
 }
@@ -1253,14 +1252,14 @@ model BusinessPromotion {
   updated_at                 DateTime         @updatedAt
   plan_type                  String           @default("free")
   tier                       String           @default("free")
+  bookings                   Booking[]        @relation("BusinessPromotionBookings")
   business_card              BusinessCard?    @relation("BusinessCardPromotions", fields: [business_card_id], references: [id])
   user                       User             @relation("BusinessPromotionUser", fields: [user_id], references: [id], onDelete: Cascade)
   enquiries                  Enquiry[]        @relation("BusinessPromotionEnquiries")
-  promotion_orders           PromotionOrder[] @relation("BusinessPromotionOrders")
-  bookings                   Booking[]        @relation("BusinessPromotionBookings")
-  reviews                    Review[]         @relation("BusinessPromotionReviews")
-  leads                      Lead[]           @relation("BusinessPromotionLeads")
   events                     Event[]          @relation("BusinessPromotionEvents")
+  leads                      Lead[]           @relation("BusinessPromotionLeads")
+  promotion_orders           PromotionOrder[] @relation("BusinessPromotionOrders")
+  reviews                    Review[]         @relation("BusinessPromotionReviews")
   vouchers                   Voucher[]
 
   @@index([user_id])
@@ -1749,6 +1748,29 @@ model AdVariant {
   campaign     AdCampaign @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
 
   @@map("ad_variants")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model vouchers {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id               String    @db.Uuid
+  business_card_id      String?   @db.Uuid
+  business_promotion_id String?   @db.Uuid
+  title                 String
+  subtitle              String?
+  category              String    @default("general")
+  original_price        Decimal   @default(0) @db.Decimal
+  discounted_price      Decimal   @default(0) @db.Decimal
+  discount_label        String?
+  coupon_code           String?
+  image_url             String?
+  is_popular            Boolean?  @default(false)
+  expires_at            DateTime? @db.Timestamptz(6)
+  max_claims            Int?
+  terms                 String?
+  status                String    @default("active")
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @db.Timestamptz(6)
 }
 
 enum Role {
