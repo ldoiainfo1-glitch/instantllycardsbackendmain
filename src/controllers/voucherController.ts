@@ -382,6 +382,23 @@ export async function transferVoucher(req: AuthRequest, res: Response): Promise<
     return;
   }
 
+  // Block transfer if the sender has a pending pay_later amount on an owner-transfer for this voucher
+  const pendingOwnerTransfer = await prisma.voucherTransfer.findFirst({
+    where: {
+      voucher_id: vId,
+      recipient_id: req.user!.userId,
+      is_owner_transfer: true,
+      pay_later: { gt: 0 },
+    },
+  });
+  if (pendingOwnerTransfer) {
+    res.status(403).json({
+      error: `You cannot transfer this voucher while you have a pending payment of ₹${Number(pendingOwnerTransfer.pay_later).toLocaleString('en-IN')} due. Please clear your balance first.`,
+      code: 'PAY_LATER_DUE',
+    });
+    return;
+  }
+
   const senderRemaining = (senderClaim.quantity ?? 1) - (senderClaim.redeemed_count ?? 0);
   if (transferQty > senderRemaining) {
     res.status(400).json({ error: `You only have ${senderRemaining} unredeemed voucher(s) to transfer` });
