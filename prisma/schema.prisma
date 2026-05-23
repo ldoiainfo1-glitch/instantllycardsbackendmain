@@ -97,6 +97,8 @@ model User {
   vouchers_owned             Voucher[]              @relation("VoucherOwner")
   vouchers_transferred_from  Voucher[]              @relation("VoucherTransferredFrom")
   voucher_claims             VoucherClaim[]
+  voucher_staff_roles        VoucherStaff[]         @relation("VoucherStaffUser")
+  voucher_staff_added        VoucherStaff[]         @relation("VoucherStaffAddedBy")
   voucher_redemptions        VoucherRedemption[]    @relation("VoucherRedemptionUser")
   received_transfers         VoucherTransfer[]      @relation("recipient")
   sent_transfers             VoucherTransfer[]      @relation("sender")
@@ -318,7 +320,7 @@ model Voucher {
   voucher_start_no       Int?
   voucher_end_no         Int?
   facebook               String?
-  addresses              String[]             @default([])
+  addresses              Json                 @default("[]")
   youtube                String?
   ad_payment_orders      AdPaymentOrder[]     @relation("VoucherAdPaymentOrders")
   mlm_transfers          MlmTransfer[]        @relation("VoucherMlmTransfers")
@@ -335,6 +337,7 @@ model Voucher {
   claims                 VoucherClaim[]
   voucher_redemptions    VoucherRedemption[]
   transfers              VoucherTransfer[]
+  staff                  VoucherStaff[]
   voucher_transfer_logs  VoucherTransferLog[]
 
   @@index([business_id])
@@ -378,6 +381,23 @@ model InstallmentPayment {
   claim               VoucherClaim @relation(fields: [claim_id], references: [id])
 
   @@index([claim_id])
+}
+
+model VoucherStaff {
+  id               Int      @id @default(autoincrement())
+  voucher_id       Int
+  user_id          Int
+  added_by         Int
+  role             String   @default("scanner")
+  assigned_address String?
+  created_at       DateTime @default(now())
+  voucher          Voucher  @relation(fields: [voucher_id], references: [id], onDelete: Cascade)
+  user             User     @relation("VoucherStaffUser", fields: [user_id], references: [id], onDelete: Cascade)
+  added_by_user    User     @relation("VoucherStaffAddedBy", fields: [added_by], references: [id], onDelete: Cascade)
+
+  @@unique([voucher_id, user_id])
+  @@index([voucher_id])
+  @@index([user_id])
 }
 
 model VoucherTransfer {

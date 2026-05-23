@@ -27,6 +27,9 @@ import {
   createOwnerTransferPaymentIntent,
   verifyOwnerTransferPayment,
   getOwnerTransferPayments,
+  listVoucherStaff,
+  addVoucherStaff,
+  removeVoucherStaff,
 } from '../controllers/voucherController';
 import {
   createInstallmentPaymentIntent,
@@ -136,5 +139,10 @@ router.post(
   validate,
   h(ownerTransferVoucher)
 );
+
+// Staff / Team management
+router.get('/:id/staff', authenticate, h(listVoucherStaff));
+router.post('/:id/staff', authenticate, [body('phone').notEmpty()], validate, h(addVoucherStaff));
+router.delete('/:id/staff/:staffId', authenticate, h(removeVoucherStaff));
 
 export default router;
