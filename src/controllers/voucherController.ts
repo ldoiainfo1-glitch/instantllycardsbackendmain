@@ -34,6 +34,37 @@ function normalizeAddresses(raw: unknown): { address: string; instagram: string 
     .filter(Boolean) as { address: string; instagram: string | null }[];
 }
 
+/**
+ * Workaround for a Prisma 7 bug where nested 1-to-1 includes on findMany
+ * crash the data-mapper with `e.map is not a function` when some rows have
+ * null FKs or orphaned references. We fetch the related rows separately and
+ * stitch them via a Map. Mutates each voucher and returns the array.
+ */
+async function attachBusinessPromotion<T extends { business_promotion_id?: number | null; business_promotion?: any }>(
+  vouchers: T[],
+  promoSelect: Prisma.BusinessPromotionSelect = { id: true, business_name: true, tier: true, status: true, payment_status: true }
+): Promise<T[]> {
+  const ids = new Set<number>();
+  for (const v of vouchers) {
+    if (v && v.business_promotion_id != null) ids.add(v.business_promotion_id);
+  }
+  let promoMap = new Map<number, any>();
+  if (ids.size > 0) {
+    const promos: any[] = await prisma.businessPromotion.findMany({
+      where: { id: { in: Array.from(ids) } },
+      select: { ...promoSelect, id: true },
+    });
+    promoMap = new Map(promos.map((p) => [p.id, p]));
+  }
+  for (const v of vouchers) {
+    if (!v) continue;
+    (v as any).business_promotion = v.business_promotion_id != null
+      ? (promoMap.get(v.business_promotion_id) ?? null)
+      : null;
+  }
+  return vouchers;
+}
+
 function getVoucherExpiry(voucher: { expiry_date?: Date | null; expires_at?: Date | null }): Date | null {
   return voucher.expiry_date ?? voucher.expires_at ?? null;
 }
@@ -65,6 +96,7 @@ function decorateVoucher<T extends Record<string, any>>(v: T | null | undefined)
     : `₹${dValue} OFF`;
   return {
     ...v,
+    addresses: normalizeAddresses((v as any).addresses),
     subtitle: v.subtitle ?? v.description ?? null,
     terms: v.terms ?? v.description ?? null,
     original_price: original,
@@ -115,10 +147,8 @@ export async function listVouchers(req: Request, res: Response): Promise<void> {
     skip: (page - 1) * limit,
     take: limit,
     orderBy: { created_at: 'desc' },
-    include: {
-      business_promotion: { select: { id: true, business_name: true, tier: true, status: true, payment_status: true } },
-    },
   });
+  await attachBusinessPromotion(vouchers as any[]);
   res.json({ data: vouchers.map(decorateVoucher), page, limit });
 }
 
@@ -301,7 +331,7 @@ export async function createVoucher(req: AuthRequest, res: Response): Promise<vo
 
 export async function claimVoucher(req: AuthRequest, res: Response): Promise<void> {
   const id = paramInt(req.params.id);
-  const voucher = await prisma.voucher.findUnique({ where: { id }, select: { id: true, title: true, status: true, max_claims: true, claimed_count: true, owner_user_id: true, expiry_date: true, expires_at: true } });
+  const voucher = await prisma.voucher.findUnique({ where: { id }, select: { id: true, title: true, status: true, max_claims: true, claimed_count: true, owner_user_id: true, expiry_date: true, expires_at: true, voucher_start_no: true } });
   if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
   if (voucher.status !== 'active') { res.status(400).json({ error: 'Voucher not active' }); return; }
 
@@ -326,10 +356,25 @@ export async function claimVoucher(req: AuthRequest, res: Response): Promise<voi
     return;
   }
 
+  // Compute next serial as max(existing serial_nos) + 1, or voucher_start_no if none exist.
+  const existingSerialRows = await prisma.voucherClaim.findMany({
+    where: { voucher_id: id },
+    select: { serial_nos: true },
+  });
+  let maxSerial = 0;
+  for (const row of existingSerialRows) {
+    if (Array.isArray(row.serial_nos)) {
+      for (const n of row.serial_nos) {
+        if (typeof n === 'number' && n > maxSerial) maxSerial = n;
+      }
+    }
+  }
+  const nextSerial = maxSerial > 0 ? maxSerial + 1 : (voucher.voucher_start_no ?? 1);
+
   let claim;
   try {
     [claim] = await prisma.$transaction([
-      prisma.voucherClaim.create({ data: { voucher_id: id, user_id: req.user!.userId, status: 'active' } }),
+      prisma.voucherClaim.create({ data: { voucher_id: id, user_id: req.user!.userId, status: 'active', serial_nos: [nextSerial] } }),
       prisma.voucher.update({ where: { id }, data: { claimed_count: { increment: 1 } } }),
     ]);
   } catch (err: unknown) {
@@ -366,6 +411,7 @@ export async function claimVoucher(req: AuthRequest, res: Response): Promise<voi
     voucher_id: claim.voucher_id,
     claimed_at: claim.claimed_at,
     status: claim.status,
+    serial_nos: claim.serial_nos ?? [],
   });
 }
 
@@ -401,6 +447,23 @@ export async function transferVoucher(req: AuthRequest, res: Response): Promise<
     return;
   }
 
+  // Block transfer if the sender has a pending pay_later amount on an owner-transfer for this voucher
+  const pendingOwnerTransfer = await prisma.voucherTransfer.findFirst({
+    where: {
+      voucher_id: vId,
+      recipient_id: req.user!.userId,
+      is_owner_transfer: true,
+      pay_later: { gt: 0 },
+    },
+  });
+  if (pendingOwnerTransfer) {
+    res.status(403).json({
+      error: `You cannot transfer this voucher while you have a pending payment of ₹${Number(pendingOwnerTransfer.pay_later).toLocaleString('en-IN')} due. Please clear your balance first.`,
+      code: 'PAY_LATER_DUE',
+    });
+    return;
+  }
+
   const senderRemaining = (senderClaim.quantity ?? 1) - (senderClaim.redeemed_count ?? 0);
   if (transferQty > senderRemaining) {
     res.status(400).json({ error: `You only have ${senderRemaining} unredeemed voucher(s) to transfer` });
@@ -426,24 +489,29 @@ export async function transferVoucher(req: AuthRequest, res: Response): Promise<
       // Re-check sender's claim inside transaction to avoid race conditions
       const activeClaim = await tx.voucherClaim.findFirst({
         where: { voucher_id: vId, user_id: req.user!.userId, status: 'active' },
-        select: { id: true, quantity: true, redeemed_count: true },
+        select: { id: true, quantity: true, redeemed_count: true, serial_nos: true },
       });
       if (!activeClaim) throw new Error('ACTIVE_CLAIM_OWNERSHIP_MISMATCH');
 
       const currentRemaining = (activeClaim.quantity ?? 1) - (activeClaim.redeemed_count ?? 0);
       if (transferQty > currentRemaining) throw new Error('INSUFFICIENT_REMAINING');
 
+      // Move the LAST `transferQty` serials from sender → recipient.
+      const senderSerials: number[] = Array.isArray(activeClaim.serial_nos) ? [...activeClaim.serial_nos] : [];
+      const movedSerials = senderSerials.slice(-transferQty);
+      const remainingSenderSerials = senderSerials.slice(0, Math.max(0, senderSerials.length - transferQty));
+
       if (fullyTransferred) {
         // Mark entire claim as transferred
         await tx.voucherClaim.update({
           where: { id: senderClaim.id },
-          data: { status: 'transferred' },
+          data: { status: 'transferred', serial_nos: { set: remainingSenderSerials } },
         });
       } else {
         // Reduce sender's quantity by transferQty (keeps the claim active)
         await tx.voucherClaim.update({
           where: { id: senderClaim.id },
-          data: { quantity: { decrement: transferQty } },
+          data: { quantity: { decrement: transferQty }, serial_nos: { set: remainingSenderSerials } },
         });
       }
 
@@ -453,22 +521,26 @@ export async function transferVoucher(req: AuthRequest, res: Response): Promise<
       });
 
       if (existingRecipientClaim) {
+        const currentRecipSerials: number[] = Array.isArray(existingRecipientClaim.serial_nos)
+          ? [...existingRecipientClaim.serial_nos]
+          : [];
+        const newRecipSerials = [...currentRecipSerials, ...movedSerials];
         if (existingRecipientClaim.status === 'active') {
           // Add to their existing active claim
           await tx.voucherClaim.update({
             where: { id: existingRecipientClaim.id },
-            data: { quantity: { increment: transferQty } },
+            data: { quantity: { increment: transferQty }, serial_nos: { set: newRecipSerials } },
           });
         } else {
           // Reactivate their old claim and top up quantity
           await tx.voucherClaim.update({
             where: { id: existingRecipientClaim.id },
-            data: { status: 'active', claimed_at: new Date(), redeemed_at: null, quantity: { increment: transferQty } },
+            data: { status: 'active', claimed_at: new Date(), redeemed_at: null, quantity: { increment: transferQty }, serial_nos: { set: newRecipSerials } },
           });
         }
       } else {
         await tx.voucherClaim.create({
-          data: { voucher_id: vId, user_id: recipient.id, status: 'active', quantity: transferQty },
+          data: { voucher_id: vId, user_id: recipient.id, status: 'active', quantity: transferQty, serial_nos: movedSerials },
         });
       }
 
@@ -681,14 +753,13 @@ export async function getMyVouchers(req: AuthRequest, res: Response): Promise<vo
         : {}),
     },
     include: {
-      voucher: {
-        include: {
-          business_promotion: { select: { id: true, business_name: true, tier: true, status: true, payment_status: true } },
-        },
-      },
+      voucher: true,
     },
     orderBy: { claimed_at: 'desc' },
   });
+
+  // Stitch business_promotion onto each nested voucher (Prisma 7 nested-include workaround)
+  await attachBusinessPromotion(claims.map((c: any) => c.voucher).filter(Boolean) as any[]);
 
   // Detect which voucher_ids were gifted by the business owner to this user,
   // and pull payment-split details from the latest matching VoucherTransfer.
@@ -750,8 +821,8 @@ export async function getMyCreatedVouchers(req: AuthRequest, res: Response): Pro
   const vouchers = await prisma.voucher.findMany({
     where: voucherWhere,
     orderBy: { created_at: 'desc' },
-    include: { business_promotion: { select: { id: true, business_name: true, tier: true, status: true, payment_status: true } } },
   });
+  await attachBusinessPromotion(vouchers as any[]);
 
   const voucherIds = vouchers.map((v) => v.id);
   const claimGroups = voucherIds.length > 0
@@ -828,6 +899,7 @@ export async function getAllMyClaims(req: AuthRequest, res: Response): Promise<v
       status: c.status,
       claimed_at: c.claimed_at,
       redeemed_at: c.redeemed_at,
+      serial_nos: c.serial_nos ?? [],
     }))
   );
 }
@@ -878,6 +950,7 @@ export async function getVoucherClaims(req: AuthRequest, res: Response): Promise
       remaining_balance: c.remaining_balance ? Number(c.remaining_balance) : null,
       paid_amount: c.paid_amount ? Number(c.paid_amount) : null,
       installment_deadline: c.installment_deadline,
+      serial_nos: c.serial_nos ?? [],
       payments: c.installment_payments.map((p) => ({
         amount: Number(p.amount),
         paid_at: p.paid_at,

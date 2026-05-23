@@ -361,6 +361,7 @@ model VoucherClaim {
   paid_amount          Decimal?             @db.Decimal(10, 2)
   quantity             Int                  @default(1)
   redeemed_count       Int                  @default(0)
+  serial_nos           Int[]                @default([])
   installment_payments InstallmentPayment[]
   user                 User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
   voucher              Voucher              @relation(fields: [voucher_id], references: [id], onDelete: Cascade)

@@ -519,12 +519,29 @@ export async function listMyEvents(
       orderBy: { date: "desc" },
       include: {
         _count: { select: { registrations: true, occurrences: true } },
-        business_promotion: {
-          select: { id: true, business_name: true, business_card_id: true, user_id: true },
-        },
         ticket_tiers: { orderBy: { sort_order: "asc" } },
       },
     });
+
+    // Stitch business_promotion separately to avoid Prisma 7 nested-include
+    // crash on nullable 1-to-1 FKs (data-mapper `e.map is not a function`).
+    const promoIdSet = new Set<number>();
+    for (const ev of events as any[]) {
+      if (ev.business_promotion_id != null) promoIdSet.add(ev.business_promotion_id);
+    }
+    let promoMap = new Map<number, any>();
+    if (promoIdSet.size > 0) {
+      const promos = await prisma.businessPromotion.findMany({
+        where: { id: { in: Array.from(promoIdSet) } },
+        select: { id: true, business_name: true, business_card_id: true, user_id: true },
+      });
+      promoMap = new Map(promos.map((p) => [p.id, p]));
+    }
+    for (const ev of events as any[]) {
+      ev.business_promotion = ev.business_promotion_id != null
+        ? (promoMap.get(ev.business_promotion_id) ?? null)
+        : null;
+    }
 
     console.log("[listMyEvents] returned", events.length, "events");
 
