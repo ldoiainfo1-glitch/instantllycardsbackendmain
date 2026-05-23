@@ -56,6 +56,18 @@ app.use("/api/webhooks", webhookRoutes);
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ limit: "10mb", extended: true }));
 
+// DIAGNOSTIC: track the most recent request so Prisma crashes can be attributed
+(globalThis as any).__lastReq = null;
+app.use((req, _res, next) => {
+  (globalThis as any).__lastReq = `${req.method} ${req.originalUrl}`;
+  console.log(`[req] ${req.method} ${req.originalUrl}`);
+  next();
+});
+process.on("unhandledRejection", (err) => {
+  console.error("[unhandledRejection] lastReq=", (globalThis as any).__lastReq);
+  console.error(err);
+});
+
 // Serve static ad images from public/ads/
 // Path /api/ads/ is safe — the URL normalizer skips paths already containing /api/ads
 import path from "path";
