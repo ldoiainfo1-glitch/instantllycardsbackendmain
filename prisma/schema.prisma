@@ -318,7 +318,7 @@ model Voucher {
   voucher_start_no       Int?
   voucher_end_no         Int?
   facebook               String?
-  addresses              String[]             @default([])
+  addresses              Json                 @default("[]")
   youtube                String?
   ad_payment_orders      AdPaymentOrder[]     @relation("VoucherAdPaymentOrders")
   mlm_transfers          MlmTransfer[]        @relation("VoucherMlmTransfers")
@@ -358,6 +358,7 @@ model VoucherClaim {
   paid_amount          Decimal?             @db.Decimal(10, 2)
   quantity             Int                  @default(1)
   redeemed_count       Int                  @default(0)
+  serial_nos           Int[]                @default([])
   installment_payments InstallmentPayment[]
   user                 User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
   voucher              Voucher              @relation(fields: [voucher_id], references: [id], onDelete: Cascade)
