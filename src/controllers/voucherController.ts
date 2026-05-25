@@ -622,10 +622,10 @@ export async function ownerTransferVoucher(req: AuthRequest, res: Response): Pro
   if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
   if (voucher.status !== 'active') { res.status(400).json({ error: 'Voucher not active' }); return; }
 
-  // Only the business promotion owner (or admin) may do this
+  // Only the business promotion owner, co-owner, or admin may do this
   const isAdmin = req.user!.roles.includes('admin');
   const isOwner = voucher.business_promotion?.user_id === req.user!.userId;
-  if (!isOwner && !isAdmin) {
+  if (!isOwner && !isAdmin && !await isVoucherCoOwner(req.user!.userId, id)) {
     res.status(403).json({ error: 'Only the voucher owner can do a direct transfer' });
     return;
   }
@@ -814,9 +814,18 @@ export async function getMyCreatedVouchers(req: AuthRequest, res: Response): Pro
     return;
   }
 
+  // Also include vouchers the user is a co-owner of
+  const coOwnedStaff = !promotionId ? await prisma.voucherStaff.findMany({
+    where: { user_id: req.user!.userId, role: 'co-owner' },
+    select: { voucher_id: true },
+  }) : [];
+  const coOwnedIds = coOwnedStaff.map((s) => s.voucher_id);
+
   const voucherWhere = promotionId
     ? { business_promotion_id: promotionId }
-    : { business_promotion_id: { in: promotionIds } };
+    : coOwnedIds.length > 0
+      ? { OR: [{ business_promotion_id: { in: promotionIds } }, { id: { in: coOwnedIds } }] }
+      : { business_promotion_id: { in: promotionIds } };
 
   const vouchers = await prisma.voucher.findMany({
     where: voucherWhere,
@@ -927,7 +936,8 @@ export async function getVoucherClaims(req: AuthRequest, res: Response): Promise
     });
     isPromoOwner = promo?.user_id === req.user!.userId;
   }
-  if (!isOwner && !isPromoOwner) { res.status(403).json({ error: 'Forbidden' }); return; }
+  const isCoOwnerAccess = !isOwner && !isPromoOwner && await isVoucherCoOwner(req.user!.userId, voucherId!);
+  if (!isOwner && !isPromoOwner && !isCoOwnerAccess) { res.status(403).json({ error: 'Forbidden' }); return; }
 
   const claims = await prisma.voucherClaim.findMany({
     where: { voucher_id: voucherId },
@@ -942,7 +952,7 @@ export async function getVoucherClaims(req: AuthRequest, res: Response): Promise
     claims.map((c) => ({
       claim_id: c.id,
       user_name: c.user.name,
-      user_phone: c.user.phone,
+      user_phone: isCoOwnerAccess ? null : c.user.phone,
       status: c.status,
       claimed_at: c.claimed_at,
       redeemed_at: c.redeemed_at,
@@ -1002,7 +1012,9 @@ export async function updateVoucherStatus(req: AuthRequest, res: Response): Prom
   });
   if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
 
-  if (voucher.business_promotion.user_id !== req.user!.userId && !req.user!.roles.includes('admin')) {
+  const isStatusOwner = voucher.business_promotion.user_id === req.user!.userId;
+  const isStatusAdmin = req.user!.roles.includes('admin');
+  if (!isStatusOwner && !isStatusAdmin && !await isVoucherCoOwner(req.user!.userId, id)) {
     res.status(403).json({ error: 'Not your voucher' });
     return;
   }
@@ -1865,6 +1877,15 @@ export async function getOwnerTransferPayments(req: AuthRequest, res: Response):
 
 // ─── Voucher Staff ────────────────────────────────────────────────────────────
 
+/** Returns true if the given user is a co-owner staff member for the voucher. */
+async function isVoucherCoOwner(userId: number, voucherId: number): Promise<boolean> {
+  const entry = await prisma.voucherStaff.findUnique({
+    where: { voucher_id_user_id: { voucher_id: voucherId, user_id: userId } },
+    select: { role: true },
+  });
+  return entry?.role === 'co-owner';
+}
+
 export async function listVoucherStaff(req: AuthRequest, res: Response): Promise<void> {
   const voucherId = parseOptionalInt(req.params.id);
   if (!voucherId) { res.status(400).json({ error: 'Invalid voucher id' }); return; }
@@ -1876,7 +1897,7 @@ export async function listVoucherStaff(req: AuthRequest, res: Response): Promise
   if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
 
   const ownerId = voucher.business_promotion?.user_id;
-  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin')) {
+  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin') && !await isVoucherCoOwner(req.user!.userId, voucherId)) {
     res.status(403).json({ error: 'Not authorized' }); return;
   }
 
@@ -1907,7 +1928,7 @@ export async function addVoucherStaff(req: AuthRequest, res: Response): Promise<
   if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
 
   const ownerId = voucher.business_promotion?.user_id;
-  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin')) {
+  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin') && !await isVoucherCoOwner(req.user!.userId, voucherId)) {
     res.status(403).json({ error: 'Not authorized' }); return;
   }
 
@@ -1971,7 +1992,7 @@ export async function removeVoucherStaff(req: AuthRequest, res: Response): Promi
   if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
 
   const ownerId = voucher.business_promotion?.user_id;
-  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin')) {
+  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin') && !await isVoucherCoOwner(req.user!.userId, voucherId)) {
     res.status(403).json({ error: 'Not authorized' }); return;
   }
 
