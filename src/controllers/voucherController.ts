@@ -15,6 +15,25 @@ function parseOptionalInt(value: unknown): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
+/** Normalise addresses to [{address, instagram}] objects, accepting both
+ *  the new structured format and legacy plain strings. */
+function normalizeAddresses(raw: unknown): { address: string; instagram: string | null }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      if (typeof item === 'string') {
+        const s = item.trim();
+        return s ? { address: s, instagram: null } : null;
+      }
+      if (item && typeof item === 'object' && typeof (item as any).address === 'string') {
+        const s = ((item as any).address as string).trim();
+        return s ? { address: s, instagram: (item as any).instagram || null } : null;
+      }
+      return null;
+    })
+    .filter(Boolean) as { address: string; instagram: string | null }[];
+}
+
 /**
  * Workaround for a Prisma 7 bug where nested 1-to-1 includes on findMany
  * crash the data-mapper with `e.map is not a function` when some rows have
@@ -48,27 +67,6 @@ async function attachBusinessPromotion<T extends { business_promotion_id?: numbe
 
 function getVoucherExpiry(voucher: { expiry_date?: Date | null; expires_at?: Date | null }): Date | null {
   return voucher.expiry_date ?? voucher.expires_at ?? null;
-}
-
-/**
- * The `addresses` column is a jsonb that historically held two shapes:
- *  - string[]                                  (current)
- *  - Array<{ address: string; instagram?: ... }> (legacy)
- * Mobile clients expect a flat string[], so flatten before sending.
- */
-function normalizeAddresses(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const out: string[] = [];
-  for (const item of raw) {
-    if (item == null) continue;
-    if (typeof item === 'string') {
-      if (item.trim()) out.push(item);
-    } else if (typeof item === 'object' && typeof (item as any).address === 'string') {
-      const a = (item as any).address;
-      if (a.trim()) out.push(a);
-    }
-  }
-  return out;
 }
 
 /**
@@ -321,7 +319,7 @@ export async function createVoucher(req: AuthRequest, res: Response): Promise<vo
       instagram: instagram || null,
       facebook: facebook || null,
       youtube: youtube || null,
-      addresses: Array.isArray(addresses) ? addresses.filter(Boolean) : [],
+      addresses: normalizeAddresses(addresses),
       marketed_by_instantlly: marketed_by_instantlly === true || marketed_by_instantlly === 'true',
       voucher_start_no: voucher_start_no !== undefined && voucher_start_no !== null && voucher_start_no !== '' ? Number(voucher_start_no) : null,
       voucher_end_no: voucher_end_no !== undefined && voucher_end_no !== null && voucher_end_no !== '' ? Number(voucher_end_no) : null,
@@ -1107,7 +1105,7 @@ export async function updateVoucher(req: AuthRequest, res: Response): Promise<vo
   if (b.instagram !== undefined) data.instagram = b.instagram || null;
   if (b.facebook !== undefined) data.facebook = b.facebook || null;
   if (b.youtube !== undefined) data.youtube = b.youtube || null;
-  if (b.addresses !== undefined) data.addresses = Array.isArray(b.addresses) ? b.addresses.filter(Boolean) : [];
+  if (b.addresses !== undefined) data.addresses = normalizeAddresses(b.addresses);
   if (b.marketed_by_instantlly !== undefined) {
     data.marketed_by_instantlly = b.marketed_by_instantlly === true || b.marketed_by_instantlly === 'true';
   }
@@ -1287,7 +1285,14 @@ export async function redeemVoucherByQr(req: AuthRequest, res: Response): Promis
   if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
 
   const isOwner = voucher.business_promotion?.user_id === req.user!.userId || req.user!.roles.includes('admin');
+  let isStaff = false;
   if (!isOwner) {
+    const staffEntry = await prisma.voucherStaff.findUnique({
+      where: { voucher_id_user_id: { voucher_id: voucherId, user_id: req.user!.userId } },
+    });
+    isStaff = !!staffEntry;
+  }
+  if (!isOwner && !isStaff) {
     res.status(403).json({ error: 'Only the voucher owner can scan and redeem vouchers' }); return;
   }
 
@@ -1856,4 +1861,125 @@ export async function getOwnerTransferPayments(req: AuthRequest, res: Response):
     console.error('[OWNER-TRANSFER] Failed to load payment history', err);
     res.status(500).json({ error: 'Failed to load payment history' });
   }
+}
+
+// ─── Voucher Staff ────────────────────────────────────────────────────────────
+
+export async function listVoucherStaff(req: AuthRequest, res: Response): Promise<void> {
+  const voucherId = parseOptionalInt(req.params.id);
+  if (!voucherId) { res.status(400).json({ error: 'Invalid voucher id' }); return; }
+
+  const voucher = await prisma.voucher.findUnique({
+    where: { id: voucherId },
+    select: { business_promotion: { select: { user_id: true } } },
+  });
+  if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
+
+  const ownerId = voucher.business_promotion?.user_id;
+  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin')) {
+    res.status(403).json({ error: 'Not authorized' }); return;
+  }
+
+  const staff = await prisma.voucherStaff.findMany({
+    where: { voucher_id: voucherId },
+    include: { user: { select: { id: true, name: true, phone: true } } },
+    orderBy: { created_at: 'asc' },
+  });
+
+  res.json(staff);
+}
+
+export async function addVoucherStaff(req: AuthRequest, res: Response): Promise<void> {
+  const voucherId = parseOptionalInt(req.params.id);
+  if (!voucherId) { res.status(400).json({ error: 'Invalid voucher id' }); return; }
+
+  const { phone, role = 'scanner', assigned_address } = req.body as {
+    phone: string;
+    role?: string;
+    assigned_address?: string;
+  };
+  if (!phone) { res.status(400).json({ error: 'phone is required' }); return; }
+
+  const voucher = await prisma.voucher.findUnique({
+    where: { id: voucherId },
+    select: { title: true, business_promotion: { select: { user_id: true } } },
+  });
+  if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
+
+  const ownerId = voucher.business_promotion?.user_id;
+  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin')) {
+    res.status(403).json({ error: 'Not authorized' }); return;
+  }
+
+  const targetUser = await prisma.user.findFirst({
+    where: { OR: phoneVariants(phone).map((p) => ({ phone: p })) },
+    select: { id: true, name: true, phone: true, push_token: true },
+  });
+  if (!targetUser) { res.status(404).json({ error: 'No user found with that phone number' }); return; }
+
+  if (targetUser.id === ownerId) {
+    res.status(400).json({ error: 'Owner cannot be added as staff' }); return;
+  }
+
+  const existing = await prisma.voucherStaff.findUnique({
+    where: { voucher_id_user_id: { voucher_id: voucherId, user_id: targetUser.id } },
+  });
+  if (existing) { res.status(409).json({ error: 'User is already a team member for this voucher' }); return; }
+
+  const owner = await prisma.user.findUnique({
+    where: { id: req.user!.userId },
+    select: { name: true },
+  });
+
+  const staff = await prisma.voucherStaff.create({
+    data: {
+      voucher_id: voucherId,
+      user_id: targetUser.id,
+      added_by: req.user!.userId,
+      role,
+      assigned_address: assigned_address ?? null,
+    },
+    include: { user: { select: { id: true, name: true, phone: true } } },
+  });
+
+  // Push notification to the new staff member
+  if (targetUser.push_token) {
+    try {
+      await notify({
+        userId: targetUser.id,
+        pushToken: targetUser.push_token,
+        title: 'Added to Voucher Team',
+        body: `You've been added as a ${role} for "${voucher.title}" by ${owner?.name ?? 'the owner'}. You can now scan and redeem this voucher.`,
+        type: 'voucher_staff_added',
+        data: { voucher_id: voucherId },
+      });
+    } catch (_) { /* non-fatal */ }
+  }
+
+  res.status(201).json(staff);
+}
+
+export async function removeVoucherStaff(req: AuthRequest, res: Response): Promise<void> {
+  const voucherId = parseOptionalInt(req.params.id);
+  const staffId = parseOptionalInt(req.params.staffId);
+  if (!voucherId || !staffId) { res.status(400).json({ error: 'Invalid parameters' }); return; }
+
+  const voucher = await prisma.voucher.findUnique({
+    where: { id: voucherId },
+    select: { business_promotion: { select: { user_id: true } } },
+  });
+  if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
+
+  const ownerId = voucher.business_promotion?.user_id;
+  if (ownerId !== req.user!.userId && !req.user!.roles.includes('admin')) {
+    res.status(403).json({ error: 'Not authorized' }); return;
+  }
+
+  const staffEntry = await prisma.voucherStaff.findUnique({ where: { id: staffId } });
+  if (!staffEntry || staffEntry.voucher_id !== voucherId) {
+    res.status(404).json({ error: 'Staff member not found' }); return;
+  }
+
+  await prisma.voucherStaff.delete({ where: { id: staffId } });
+  res.json({ success: true });
 }
