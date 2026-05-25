@@ -3,6 +3,7 @@ import { body } from 'express-validator';
 import { validate } from '../middleware/validate';
 import { authenticate, requireRole } from '../middleware/auth';
 import { requireFeature } from '../middleware/requireFeature';
+import { requireVoucherAdmin } from '../utils/voucherAdmin';
 import {
   listVouchers,
   getVoucher,
@@ -70,6 +71,7 @@ router.post(
   '/',
   authenticate,
   requireRole('business', 'admin'),
+  requireVoucherAdmin,
   requireFeature('voucher', {
     requirePromotionId: true,
     promotionIdSource: 'body',

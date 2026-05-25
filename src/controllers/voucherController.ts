@@ -834,28 +834,39 @@ export async function getMyCreatedVouchers(req: AuthRequest, res: Response): Pro
   await attachBusinessPromotion(vouchers as any[]);
 
   const voucherIds = vouchers.map((v) => v.id);
-  const claimGroups = voucherIds.length > 0
-    ? await prisma.voucherClaim.groupBy({
-        by: ['voucher_id', 'status'],
+  // Fetch minimal claim rows so we can classify by redeemed_count (partial redemptions
+  // keep status='active' on the claim, but we still want them counted as "redeemed").
+  const claimRows = voucherIds.length > 0
+    ? await prisma.voucherClaim.findMany({
         where: { voucher_id: { in: voucherIds } },
-        _count: { _all: true },
+        select: { voucher_id: true, status: true, redeemed_count: true },
       })
     : [];
 
-  // Build a map: voucherId -> { active, redeemed, expired, ... }
-  const statusCountMap: Record<number, Record<string, number>> = {};
-  for (const g of claimGroups) {
-    if (!statusCountMap[g.voucher_id]) statusCountMap[g.voucher_id] = {};
-    statusCountMap[g.voucher_id][g.status] = g._count._all;
+  // Build a map: voucherId -> { active, redeemed, expired }
+  // - redeemed: any claim with redeemed_count > 0 OR status='redeemed'
+  // - active:   status='active' AND redeemed_count === 0 (truly untouched)
+  // - expired:  status='expired'
+  const statusCountMap: Record<number, { active: number; redeemed: number; expired: number }> = {};
+  for (const c of claimRows) {
+    const bucket = statusCountMap[c.voucher_id] ?? (statusCountMap[c.voucher_id] = { active: 0, redeemed: 0, expired: 0 });
+    const used = c.redeemed_count ?? 0;
+    if (c.status === 'expired') {
+      bucket.expired += 1;
+    } else if (c.status === 'redeemed' || used > 0) {
+      bucket.redeemed += 1;
+    } else {
+      bucket.active += 1;
+    }
   }
 
   res.json(vouchers.map((v) => {
-    const counts = statusCountMap[v.id] ?? {};
+    const counts = statusCountMap[v.id] ?? { active: 0, redeemed: 0, expired: 0 };
     return {
       ...decorateVoucher(v),
-      active_claims: counts['active'] ?? 0,
-      redeemed_claims: counts['redeemed'] ?? 0,
-      expired_claims: counts['expired'] ?? 0,
+      active_claims: counts.active,
+      redeemed_claims: counts.redeemed,
+      expired_claims: counts.expired,
     };
   }));
 }
@@ -887,11 +898,27 @@ export async function getAllMyClaims(req: AuthRequest, res: Response): Promise<v
     return;
   }
 
-  const claims = await prisma.voucherClaim.findMany({
-    where: {
+  // Build a Prisma where clause that interprets "redeemed" to mean
+  // "any redemption activity" (status='redeemed' OR redeemed_count > 0), and
+  // "active" to mean "truly untouched" (status='active' AND redeemed_count = 0).
+  let claimWhere: any = { voucher_id: { in: voucherIds } };
+  if (status === 'redeemed') {
+    claimWhere = {
       voucher_id: { in: voucherIds },
-      ...(status ? { status } : {}),
-    },
+      OR: [{ status: 'redeemed' }, { redeemed_count: { gt: 0 } }],
+    };
+  } else if (status === 'active') {
+    claimWhere = {
+      voucher_id: { in: voucherIds },
+      status: 'active',
+      redeemed_count: 0,
+    };
+  } else if (status === 'expired') {
+    claimWhere = { voucher_id: { in: voucherIds }, status: 'expired' };
+  }
+
+  const claims = await prisma.voucherClaim.findMany({
+    where: claimWhere,
     include: {
       user: { select: { name: true, phone: true } },
     },
@@ -906,6 +933,8 @@ export async function getAllMyClaims(req: AuthRequest, res: Response): Promise<v
       user_name: c.user.name,
       user_phone: c.user.phone,
       status: c.status,
+      quantity: c.quantity,
+      redeemed_count: c.redeemed_count,
       claimed_at: c.claimed_at,
       redeemed_at: c.redeemed_at,
       serial_nos: c.serial_nos ?? [],
@@ -954,6 +983,8 @@ export async function getVoucherClaims(req: AuthRequest, res: Response): Promise
       user_name: c.user.name,
       user_phone: isCoOwnerAccess ? null : c.user.phone,
       status: c.status,
+      quantity: c.quantity,
+      redeemed_count: c.redeemed_count,
       claimed_at: c.claimed_at,
       redeemed_at: c.redeemed_at,
       installment_status: c.installment_status,
