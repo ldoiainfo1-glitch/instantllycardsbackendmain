@@ -317,6 +317,8 @@ model Voucher {
   pincode                String?
   instagram              String?
   marketed_by_instantlly Boolean              @default(false)
+  gst_type               String?
+  booking_email          String?
   voucher_start_no       Int?
   voucher_end_no         Int?
   facebook               String?
