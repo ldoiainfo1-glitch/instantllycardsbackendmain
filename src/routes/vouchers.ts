@@ -15,6 +15,7 @@ import {
   getMyCreatedVouchers,
   getMyTransfers,
   getVoucherClaims,
+  getVoucherTransferChain,
   getAllMyClaims,
   redeemVoucher,
   redeemVoucherByQr,
@@ -49,6 +50,7 @@ router.get('/my-installments', authenticate, h(getMyInstallments));
 router.get('/:voucherId/installment-ledger', authenticate, h(getVoucherInstallmentLedger));
 router.get('/all-claims', authenticate, h(getAllMyClaims));
 router.get('/:voucherId/claims', authenticate, h(getVoucherClaims));
+router.get('/:voucherId/transfer-chain', authenticate, h(getVoucherTransferChain));
 router.get('/created', authenticate, requireRole('business', 'admin'), h(getMyCreatedVouchers));
 router.get('/transfers', authenticate, h(getMyTransfers));
 router.get('/owner-transfers/sent', authenticate, h(getSentOwnerTransfers));
