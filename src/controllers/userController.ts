@@ -93,6 +93,25 @@ export async function getUserById(req: AuthRequest, res: Response): Promise<void
   if (!user) { res.status(404).json({ error: 'Not found' }); return; }
   res.json(jsonSafe(user));
 }
+
+export async function getUserByPhone(req: AuthRequest, res: Response): Promise<void> {
+  const { phone } = req.params;
+  const digits = String(phone).replace(/\D/g, '');
+  if (digits.length < 10) { res.status(400).json({ error: 'Invalid phone number' }); return; }
+  const last10 = digits.slice(-10);
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { phone: last10 },
+        { phone: `+91${last10}` },
+        { phone: `91${last10}` },
+      ],
+    },
+    select: { id: true, name: true },
+  });
+  if (!user) { res.status(404).json({ error: 'User not found' }); return; }
+  res.json({ id: user.id, name: user.name });
+}
 export async function getUserLocation(req: AuthRequest, res: Response): Promise<void> {
   const location = await prisma.userLocation.findUnique({
     where: { user_id: req.user!.userId },
