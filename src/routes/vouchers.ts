@@ -32,6 +32,8 @@ import {
   listVoucherStaff,
   addVoucherStaff,
   removeVoucherStaff,
+  getMyScans,
+  getMyTeams,
 } from '../controllers/voucherController';
 import {
   createInstallmentPaymentIntent,
@@ -49,9 +51,11 @@ router.get('/my', authenticate, h(getMyVouchers));
 router.get('/my-installments', authenticate, h(getMyInstallments));
 router.get('/:voucherId/installment-ledger', authenticate, h(getVoucherInstallmentLedger));
 router.get('/all-claims', authenticate, h(getAllMyClaims));
+router.get('/staff/my-scans', authenticate, h(getMyScans));
+router.get('/staff/my-team', authenticate, h(getMyTeams));
 router.get('/:voucherId/claims', authenticate, h(getVoucherClaims));
 router.get('/:voucherId/transfer-chain', authenticate, h(getVoucherTransferChain));
-router.get('/created', authenticate, requireRole('business', 'admin'), h(getMyCreatedVouchers));
+router.get('/created', authenticate, h(getMyCreatedVouchers));
 router.get('/transfers', authenticate, h(getMyTransfers));
 router.get('/owner-transfers/sent', authenticate, h(getSentOwnerTransfers));
 router.post('/owner-transfers/:transferId/settle', authenticate, h(settleOwnerTransferPending));
