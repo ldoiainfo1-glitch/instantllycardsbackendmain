@@ -195,6 +195,8 @@ export async function createVoucher(req: AuthRequest, res: Response): Promise<vo
     youtube,
     addresses,
     marketed_by_instantlly,
+    gst_type,
+    booking_email,
     voucher_start_no,
     voucher_end_no,
     terms,
@@ -321,6 +323,8 @@ export async function createVoucher(req: AuthRequest, res: Response): Promise<vo
       youtube: youtube || null,
       addresses: normalizeAddresses(addresses),
       marketed_by_instantlly: marketed_by_instantlly === true || marketed_by_instantlly === 'true',
+      gst_type: (gst_type === 'including_gst' || gst_type === 'extra_gst') ? gst_type : null,
+      booking_email: typeof booking_email === 'string' && booking_email.trim() ? booking_email.trim() : null,
       voucher_start_no: voucher_start_no !== undefined && voucher_start_no !== null && voucher_start_no !== '' ? Number(voucher_start_no) : null,
       voucher_end_no: voucher_end_no !== undefined && voucher_end_no !== null && voucher_end_no !== '' ? Number(voucher_end_no) : null,
       is_published: is_popular === true || is_popular === 'true' ? true : null,
@@ -1121,6 +1125,12 @@ export async function updateVoucher(req: AuthRequest, res: Response): Promise<vo
   if (b.addresses !== undefined) data.addresses = normalizeAddresses(b.addresses);
   if (b.marketed_by_instantlly !== undefined) {
     data.marketed_by_instantlly = b.marketed_by_instantlly === true || b.marketed_by_instantlly === 'true';
+  }
+  if (b.gst_type !== undefined) {
+    data.gst_type = (b.gst_type === 'including_gst' || b.gst_type === 'extra_gst') ? b.gst_type : null;
+  }
+  if (b.booking_email !== undefined) {
+    data.booking_email = typeof b.booking_email === 'string' && b.booking_email.trim() ? b.booking_email.trim() : null;
   }
   if (b.voucher_start_no !== undefined) {
     data.voucher_start_no = b.voucher_start_no === null || b.voucher_start_no === '' ? null : Number(b.voucher_start_no);
