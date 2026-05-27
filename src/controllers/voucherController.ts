@@ -917,6 +917,55 @@ export async function getAllMyClaims(req: AuthRequest, res: Response): Promise<v
 }
 
 /**
+ * GET /vouchers/:voucherId/transfer-chain
+ * Returns all transfers for a voucher (owner / co-owner / promotion owner).
+ * Lets the original owner see the downstream chain of who-transferred-to-whom.
+ */
+export async function getVoucherTransferChain(req: AuthRequest, res: Response): Promise<void> {
+  const voucherId = paramInt(req.params.voucherId);
+
+  const voucher = await prisma.voucher.findUnique({
+    where: { id: voucherId },
+    select: { id: true, owner_user_id: true, business_promotion_id: true },
+  });
+  if (!voucher) { res.status(404).json({ error: 'Voucher not found' }); return; }
+
+  const isOwner = voucher.owner_user_id === req.user!.userId;
+  let isPromoOwner = false;
+  if (!isOwner && voucher.business_promotion_id) {
+    const promo = await prisma.businessPromotion.findUnique({
+      where: { id: voucher.business_promotion_id },
+      select: { user_id: true },
+    });
+    isPromoOwner = promo?.user_id === req.user!.userId;
+  }
+  const isCoOwnerAccess = !isOwner && !isPromoOwner && await isVoucherCoOwner(req.user!.userId, voucherId!);
+  if (!isOwner && !isPromoOwner && !isCoOwnerAccess) { res.status(403).json({ error: 'Forbidden' }); return; }
+
+  const transfers = await prisma.voucherTransfer.findMany({
+    where: { voucher_id: voucherId! },
+    orderBy: { transferred_at: 'asc' },
+    include: {
+      sender: { select: { name: true, phone: true } },
+      recipient: { select: { name: true, phone: true } },
+    },
+  });
+
+  res.json(
+    transfers.map((t) => ({
+      id: t.id,
+      sender_name: t.sender.name,
+      sender_phone: t.sender.phone,
+      recipient_name: t.recipient.name,
+      recipient_phone: t.recipient.phone,
+      quantity: t.quantity,
+      is_owner_transfer: t.is_owner_transfer,
+      transferred_at: t.transferred_at,
+    }))
+  );
+}
+
+/**
  * GET /vouchers/:voucherId/claims
  * Returns all claims for a voucher (owner only).
  */
