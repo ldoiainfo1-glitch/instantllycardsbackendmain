@@ -788,17 +788,19 @@ export async function getMyCreatedVouchers(req: AuthRequest, res: Response): Pro
     return;
   }
 
-  // Also include vouchers the user is a co-owner of
-  const coOwnedStaff = !promotionId ? await prisma.voucherStaff.findMany({
-    where: { user_id: req.user!.userId, role: 'co-owner' },
-    select: { voucher_id: true },
+  // Also include vouchers the user is a co-owner OR scanner of
+  const staffRows = !promotionId ? await prisma.voucherStaff.findMany({
+    where: { user_id: req.user!.userId, role: { in: ['co-owner', 'scanner'] } },
+    select: { voucher_id: true, role: true },
   }) : [];
-  const coOwnedIds = coOwnedStaff.map((s) => s.voucher_id);
+  const staffRoleByVoucherId: Record<number, string> = {};
+  for (const s of staffRows) staffRoleByVoucherId[s.voucher_id] = s.role;
+  const staffVoucherIds = staffRows.map((s) => s.voucher_id);
 
   const voucherWhere = promotionId
     ? { business_promotion_id: promotionId }
-    : coOwnedIds.length > 0
-      ? { OR: [{ business_promotion_id: { in: promotionIds } }, { id: { in: coOwnedIds } }] }
+    : staffVoucherIds.length > 0
+      ? { OR: [{ business_promotion_id: { in: promotionIds } }, { id: { in: staffVoucherIds } }] }
       : { business_promotion_id: { in: promotionIds } };
 
   const vouchers = await prisma.voucher.findMany({
@@ -806,6 +808,9 @@ export async function getMyCreatedVouchers(req: AuthRequest, res: Response): Pro
     orderBy: { created_at: 'desc' },
   });
   await attachBusinessPromotion(vouchers as any[]);
+
+  // Determine which voucher IDs belong to promotions owned by the user (=> viewer is owner).
+  const ownedPromotionIdSet = new Set(promotionIds);
 
   const voucherIds = vouchers.map((v) => v.id);
   // Fetch minimal claim rows so we can classify by redeemed_count (partial redemptions
@@ -836,11 +841,15 @@ export async function getMyCreatedVouchers(req: AuthRequest, res: Response): Pro
 
   res.json(vouchers.map((v) => {
     const counts = statusCountMap[v.id] ?? { active: 0, redeemed: 0, expired: 0 };
+    const promoId = (v as any).business_promotion_id as number | null | undefined;
+    const isOwnerViewer = promoId != null && ownedPromotionIdSet.has(promoId);
+    const viewer_role = isOwnerViewer ? 'owner' : (staffRoleByVoucherId[v.id] ?? 'owner');
     return {
       ...decorateVoucher(v),
       active_claims: counts.active,
       redeemed_claims: counts.redeemed,
       expired_claims: counts.expired,
+      viewer_role,
     };
   }));
 }
@@ -913,6 +922,115 @@ export async function getAllMyClaims(req: AuthRequest, res: Response): Promise<v
       redeemed_at: c.redeemed_at,
       serial_nos: c.serial_nos ?? [],
     }))
+  );
+}
+
+/**
+ * GET /vouchers/staff/my-scans
+ * Returns the list of redemptions performed by the current user (as scanner / co-owner).
+ * Each entry: { voucher_id, voucher_title, voucher_image, user_name, user_phone, used_at }
+ */
+export async function getMyScans(req: AuthRequest, res: Response): Promise<void> {
+  const userId = req.user!.userId;
+
+  const redemptions = await prisma.voucherRedemption.findMany({
+    where: { used_by_id: userId },
+    orderBy: { used_at: 'desc' },
+    include: {
+      voucher: {
+        select: { id: true, title: true, voucher_image: true },
+      },
+    },
+  });
+
+  // Find the most recent claim per voucher around the redemption time, so we can show
+  // the customer's name/phone. We approximate by picking the latest redeemed claim
+  // for each voucher (best-effort attribution since VoucherRedemption isn't linked to a claim).
+  const voucherIds = Array.from(new Set(redemptions.map((r) => r.voucher_id)));
+  const recentClaims = voucherIds.length > 0
+    ? await prisma.voucherClaim.findMany({
+        where: { voucher_id: { in: voucherIds }, redeemed_at: { not: null } },
+        orderBy: { redeemed_at: 'desc' },
+        include: { user: { select: { name: true, phone: true } } },
+      })
+    : [];
+
+  const claimsByVoucher: Record<number, typeof recentClaims> = {};
+  for (const c of recentClaims) {
+    (claimsByVoucher[c.voucher_id] ??= [] as any).push(c);
+  }
+
+  res.json(
+    redemptions.map((r) => {
+      // Pick the closest redeemed claim by time for this voucher.
+      const pool = claimsByVoucher[r.voucher_id] ?? [];
+      const match = pool
+        .map((c) => ({ c, diff: Math.abs(new Date(c.redeemed_at!).getTime() - new Date(r.used_at).getTime()) }))
+        .sort((a, b) => a.diff - b.diff)[0]?.c;
+      return {
+        redemption_id: r.id,
+        voucher_id: r.voucher_id,
+        voucher_title: r.voucher.title,
+        voucher_image: r.voucher.voucher_image ?? null,
+        user_name: match?.user.name ?? null,
+        user_phone: match?.user.phone ?? null,
+        used_at: r.used_at,
+      };
+    })
+  );
+}
+
+/**
+ * GET /vouchers/staff/my-team
+ * For each voucher the user is staff on (co-owner OR scanner), return the team roster.
+ * Response: [{ voucher_id, title, voucher_image, team_count, members: [{ user_id, name, phone, role }] }]
+ */
+export async function getMyTeams(req: AuthRequest, res: Response): Promise<void> {
+  const userId = req.user!.userId;
+
+  // Vouchers where the user is staff (co-owner or scanner).
+  const myStaffRows = await prisma.voucherStaff.findMany({
+    where: { user_id: userId, role: { in: ['co-owner', 'scanner'] } },
+    select: { voucher_id: true },
+  });
+  const voucherIds = Array.from(new Set(myStaffRows.map((s) => s.voucher_id)));
+  if (voucherIds.length === 0) {
+    res.json([]);
+    return;
+  }
+
+  const vouchers = await prisma.voucher.findMany({
+    where: { id: { in: voucherIds } },
+    select: { id: true, title: true, voucher_image: true },
+  });
+
+  const allStaff = await prisma.voucherStaff.findMany({
+    where: { voucher_id: { in: voucherIds } },
+    include: { user: { select: { id: true, name: true, phone: true } } },
+    orderBy: { created_at: 'asc' },
+  });
+
+  const staffByVoucher: Record<number, typeof allStaff> = {};
+  for (const s of allStaff) {
+    (staffByVoucher[s.voucher_id] ??= [] as any).push(s);
+  }
+
+  res.json(
+    vouchers.map((v) => {
+      const members = (staffByVoucher[v.id] ?? []).map((s) => ({
+        user_id: s.user.id,
+        name: s.user.name,
+        phone: s.user.phone,
+        role: s.role,
+      }));
+      return {
+        voucher_id: v.id,
+        title: v.title,
+        voucher_image: v.voucher_image ?? null,
+        team_count: members.length,
+        members,
+      };
+    })
   );
 }
 
