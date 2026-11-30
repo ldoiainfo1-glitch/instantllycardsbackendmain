@@ -67,6 +67,35 @@ export function normalizeCreativeUrls(
 }
 
 /**
+ * True only for URLs on our own CDN / S3 bucket (used to avoid proxying arbitrary hosts).
+ */
+export function isOwnMediaUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const host = new URL(url).hostname;
+    const cdn = process.env.CLOUDFRONT_HOST;
+    const bucket = process.env.S3_BUCKET || 'instantlly-media-prod';
+    return (!!cdn && host === cdn) || (host.startsWith(`${bucket}.s3.`) && host.endsWith('.amazonaws.com'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Rewrites our own creative URLs to the API-hosted media route, keeping "/bottom" and
+ * "/fullscreen" in the path (the app matches on them). Other hosts are left untouched.
+ */
+export function toApiMediaUrls(adId: number, urls: string[]): string[] {
+  const base = (process.env.API_BASE_URL || 'https://backend.instantllycards.com').replace(/\/$/, '');
+  return urls.map((u, i) => {
+    const clean = u.split('#')[0];
+    if (!isOwnMediaUrl(clean)) return u;
+    const kind = /fullscreen/i.test(u) ? 'fullscreen' : /bottom/i.test(u) ? 'bottom' : i === 0 ? 'bottom' : 'fullscreen';
+    return `${base}/api/media/ad/${adId}/${kind}`;
+  });
+}
+
+/**
  * The mobile app only shows a banner when creative_urls has an entry containing
  * "/bottom" (and uses "/fullscreen" for the modal). Creatives stored as
  * ".../123-bottom.jpeg" or ".../123-abc.png" never match, so the banner stays empty.

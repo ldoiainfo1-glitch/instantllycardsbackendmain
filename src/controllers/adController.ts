@@ -8,6 +8,7 @@ import {
   normalizeAdCampaignsResponse,
   normalizeCreativeUrl,
   tagCreativeVariants,
+  toApiMediaUrls,
 } from '../utils/urlNormalizer';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -162,15 +163,22 @@ export async function listAds(req: Request, res: Response): Promise<void> {
     }
 
     // Normalize all URLs before returning
-    const normalizedResults = results.map((ad) => ({
-      ...ad,
-      image_url: normalizeCreativeUrl(ad.image_url),
-      creative_url: normalizeCreativeUrl(ad.creative_url),
-      creative_urls: tagCreativeVariants(
+    const normalizedResults = results.map((ad) => {
+      const urls = tagCreativeVariants(
         (ad.creative_urls || []).map((url: string) => normalizeCreativeUrl(url)),
-      ),
-      cta_url: normalizeCreativeUrl(ad.cta_url),
-    }));
+      );
+      const image = normalizeCreativeUrl(ad.image_url);
+      const creative = normalizeCreativeUrl(ad.creative_url);
+      // Campaign creatives are served from the API host (see routes/media.ts).
+      const viaApi = ad.source === 'campaign';
+      return {
+        ...ad,
+        image_url: viaApi && image ? toApiMediaUrls(ad.id, [image])[0] : image,
+        creative_url: viaApi && creative ? toApiMediaUrls(ad.id, [creative])[0] : creative,
+        creative_urls: viaApi ? toApiMediaUrls(ad.id, urls) : urls,
+        cta_url: normalizeCreativeUrl(ad.cta_url),
+      };
+    });
 
     console.log('[listAds] 📤 Returning', normalizedResults.length, 'ads');
     if (normalizedResults.length > 0) {

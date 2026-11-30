@@ -1,4 +1,4 @@
-import { tagCreativeVariants } from '../utils/urlNormalizer';
+import { tagCreativeVariants, toApiMediaUrls } from '../utils/urlNormalizer';
 
 // Same matching rule the mobile app applies (getAdBottomImageUrl / getAdFullscreenImageUrl)
 const appBottom = (urls: string[]) => urls.find((u) => u.includes('/bottom'));
@@ -25,5 +25,30 @@ describe('tagCreativeVariants', () => {
     const tagged = ['https://api.example.com/api/ads/image/1/bottom'];
     expect(tagCreativeVariants(tagged)).toEqual(tagged);
     expect(tagCreativeVariants([])).toEqual([]);
+  });
+});
+
+describe('toApiMediaUrls', () => {
+  const OLD = { ...process.env };
+  beforeAll(() => {
+    process.env.CLOUDFRONT_HOST = 'cdn.example.com';
+    process.env.API_BASE_URL = 'https://api.example.org';
+  });
+  afterAll(() => { process.env = OLD; });
+
+  it('serves our own CDN creatives from the API host without an "/ads/" path segment', () => {
+    const out = toApiMediaUrls(217, [
+      'https://cdn.example.com/ad-media/restored/x/bottom.jpg',
+      'https://cdn.example.com/ad-media/restored/x/fullscreen.jpg',
+    ]);
+    expect(out).toEqual(['https://api.example.org/api/media/ad/217/bottom', 'https://api.example.org/api/media/ad/217/fullscreen']);
+    out.forEach((u) => expect(u).not.toContain('/ads/'));
+    expect(appBottom(out)).toBeDefined();
+    expect(appFullscreen(out)).toBeDefined();
+  });
+
+  it('does not rewrite URLs on other hosts', () => {
+    const other = ['https://evil.example.net/a/bottom.jpg#/bottom'];
+    expect(toApiMediaUrls(1, other)).toEqual(other);
   });
 });
