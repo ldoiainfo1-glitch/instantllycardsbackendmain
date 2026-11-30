@@ -169,7 +169,8 @@ export async function createPortalAd(req: Request, res: Response): Promise<void>
     return;
   }
 
-  const folder = `ads/portal/${Date.now()}`;
+  // Not under "ads/": the mobile app rewrites any URL containing "/ads/" to a path that does not exist.
+  const folder = `ad-media/portal/${Date.now()}`;
   const [bottomUrl, fullscreenUrl] = await Promise.all([upload(bottom, folder, 'bottom'), upload(fullscreen, folder, 'fullscreen')]);
 
   const created = await prisma.adCampaign.create({
@@ -220,7 +221,7 @@ export async function updatePortalAd(req: Request, res: Response): Promise<void>
   const bottom = files.bottomImage?.[0];
   const fullscreen = files.fullscreenImage?.[0];
   if (bottom || fullscreen) {
-    const folder = `ads/portal/${Date.now()}`;
+    const folder = `ad-media/portal/${Date.now()}`;
     const current = existing.creative_urls ?? [];
     const curBottom = existing.creative_url ?? current[0];
     const curFull = current.find((u) => /fullscreen/i.test(u)) ?? current[1] ?? curBottom;
