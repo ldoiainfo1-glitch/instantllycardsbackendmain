@@ -7,6 +7,7 @@ import {
   normalizeAdCampaignResponse,
   normalizeAdCampaignsResponse,
   normalizeCreativeUrl,
+  tagCreativeVariants,
 } from '../utils/urlNormalizer';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -165,7 +166,9 @@ export async function listAds(req: Request, res: Response): Promise<void> {
       ...ad,
       image_url: normalizeCreativeUrl(ad.image_url),
       creative_url: normalizeCreativeUrl(ad.creative_url),
-      creative_urls: ad.creative_urls?.map((url: string) => normalizeCreativeUrl(url)) || [],
+      creative_urls: tagCreativeVariants(
+        (ad.creative_urls || []).map((url: string) => normalizeCreativeUrl(url)),
+      ),
       cta_url: normalizeCreativeUrl(ad.cta_url),
     }));
 

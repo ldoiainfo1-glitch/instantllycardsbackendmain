@@ -67,6 +67,29 @@ export function normalizeCreativeUrls(
 }
 
 /**
+ * The mobile app only shows a banner when creative_urls has an entry containing
+ * "/bottom" (and uses "/fullscreen" for the modal). Creatives stored as
+ * ".../123-bottom.jpeg" or ".../123-abc.png" never match, so the banner stays empty.
+ * A "#/bottom" or "#/fullscreen" fragment satisfies the check and is not sent to the server
+ * when the image is fetched.
+ */
+export function tagCreativeVariants(urls: (string | null | undefined)[]): string[] {
+  const list = urls.filter((u): u is string => !!u);
+  const hasMarker = (u: string, kind: string) => u.includes(`/${kind}`);
+  let bottomTagged = list.some((u) => hasMarker(u, "bottom"));
+
+  return list.map((u) => {
+    if (hasMarker(u, "bottom") || hasMarker(u, "fullscreen")) return u;
+    if (/[-_]fullscreen\b/i.test(u)) return `${u}#/fullscreen`;
+    if (/[-_]bottom\b/i.test(u) || !bottomTagged) {
+      bottomTagged = true;
+      return `${u}#/bottom`;
+    }
+    return u;
+  });
+}
+
+/**
  * Normalize AdCampaign response before sending to frontend
  */
 export function normalizeAdCampaignResponse(campaign: any): any {
