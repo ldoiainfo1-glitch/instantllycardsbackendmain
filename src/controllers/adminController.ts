@@ -104,9 +104,14 @@ export async function listAdCampaigns(req: AuthRequest, res: Response): Promise<
 
 export async function approveAdCampaign(req: AuthRequest, res: Response): Promise<void> {
   const id = paramInt(req.params.id);
+  const priority = Number(req.body?.priority);
   const campaign = await prisma.adCampaign.update({
     where: { id },
-    data: { approval_status: 'approved', status: 'active' },
+    data: {
+      approval_status: 'approved',
+      status: 'active',
+      ...(Number.isFinite(priority) && priority > 0 ? { daily_budget: priority } : {}),
+    },
   });
 
   try {
@@ -238,20 +243,65 @@ export async function deleteAdCampaign(req: AuthRequest, res: Response): Promise
 // ─── Listing endpoints ──────────────────────────────────────────────────────
 
 export async function listUsers(req: AuthRequest, res: Response): Promise<void> {
-  const page = queryInt(req.query.page, 1);
-  const limit = queryInt(req.query.limit, 50);
+  const page = Math.max(1, queryInt(req.query.page, 1));
+  const limit = Math.min(200, Math.max(1, queryInt(req.query.limit, 50)));
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  const sortByCredits = req.query.sortBy === 'credits';
+  const sortOrder = req.query.sortOrder === 'asc' ? 'asc' : 'desc';
 
-  const users = await prisma.user.findMany({
-    skip: (page - 1) * limit,
-    take: limit,
-    orderBy: { created_at: 'desc' },
-    select: {
-      id: true, name: true, phone: true, email: true,
-      profile_picture: true, created_at: true,
-      user_roles: true,
+  const where: any = search
+    ? {
+        OR: [
+          { name: { contains: search, mode: 'insensitive' } },
+          { phone: { contains: search } },
+          { email: { contains: search, mode: 'insensitive' } },
+        ],
+      }
+    : {};
+
+  const [total, rows] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: sortByCredits ? { credits: sortOrder } : { created_at: 'desc' },
+      select: {
+        id: true, name: true, phone: true, email: true,
+        profile_picture: true, about: true, credits: true, created_at: true,
+        user_roles: true,
+        _count: { select: { business_cards: true, contacts: true, sent_messages: true } },
+      },
+    }),
+  ]);
+
+  // `data` keeps the original response; `users` + `pagination` are what the admin portal reads.
+  const data = rows.map(({ _count, credits, about, ...u }) => u);
+  const users = rows.map((u) => ({
+    _id: String(u.id),
+    id: u.id,
+    name: u.name,
+    phone: u.phone,
+    email: u.email,
+    about: u.about,
+    profilePicture: u.profile_picture,
+    createdAt: u.created_at,
+    roles: u.user_roles.map((r) => r.role),
+    stats: {
+      credits: Number(u.credits ?? 0),
+      cards: u._count.business_cards,
+      contacts: u._count.contacts,
+      messages: u._count.sent_messages,
     },
+  }));
+
+  res.json({
+    data,
+    users,
+    page,
+    limit,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   });
-  res.json({ data: users, page, limit });
 }
 
 export async function listBusinesses(req: AuthRequest, res: Response): Promise<void> {

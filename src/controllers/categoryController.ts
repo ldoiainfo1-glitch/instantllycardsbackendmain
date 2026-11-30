@@ -54,6 +54,27 @@ let cachedCategoryTree: CachedPayload<CategoryTreeNode[]> | null = null;
 let cachedAdminCategoryTree: CachedPayload<CategoryTreeNode[]> | null = null;
 const cachedCategoryChildren = new Map<string, CachedPayload<string[]>>();
 
+export const invalidateCategoryCaches = () => {
+  cachedMobileSummary = null;
+  cachedCategoryTree = null;
+  cachedAdminCategoryTree = null;
+  cachedCategoryChildren.clear();
+};
+
+// Admin portal sends ids as strings and uses isActive/order; accept both spellings.
+const toOptionalId = (value: unknown): number | undefined | null => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+const withLegacyAliases = <T extends { id: number; sort_order: number; is_active: boolean }>(c: T) => ({
+  ...c,
+  _id: String(c.id),
+  order: c.sort_order,
+  isActive: c.is_active,
+});
+
 const parseFreshQuery = (value: unknown): boolean => {
   const normalized = String(value ?? '').trim().toLowerCase();
   return normalized === '1' || normalized === 'true' || normalized === 'yes';
@@ -389,10 +410,16 @@ export async function createCategoryNode(req: Request, res: Response): Promise<v
     return;
   }
 
-  const parentId = typeof req.body?.parent_id === 'number' ? req.body.parent_id : undefined;
+  const parentIdRaw = toOptionalId(req.body?.parent_id ?? req.body?.parentId);
+  if (parentIdRaw === null) {
+    res.status(400).json({ error: 'Invalid parent category id' });
+    return;
+  }
+  const parentId = parentIdRaw;
   const icon = typeof req.body?.icon === 'string' ? req.body.icon : null;
-  const isActive = req.body?.is_active === false ? false : true;
-  const explicitOrder = typeof req.body?.sort_order === 'number' ? req.body.sort_order : undefined;
+  const isActive = req.body?.is_active === false || req.body?.isActive === false ? false : true;
+  const orderRaw = req.body?.sort_order ?? req.body?.order;
+  const explicitOrder = typeof orderRaw === 'number' ? orderRaw : undefined;
 
   let level = 0;
   let resolvedParentId: number | null = null;
@@ -453,7 +480,7 @@ export async function createCategoryNode(req: Request, res: Response): Promise<v
   cachedAdminCategoryTree = null;
   cachedCategoryChildren.clear();
 
-  res.status(201).json({ data: created });
+  res.status(201).json({ data: withLegacyAliases(created) });
 }
 
 const updateDescendantLevels = async (rootId: number, rootLevel: number) => {
@@ -507,11 +534,18 @@ export async function updateCategoryNode(req: Request, res: Response): Promise<v
     updates.name = name;
   }
   if (typeof req.body?.icon === 'string') updates.icon = req.body.icon;
-  if (typeof req.body?.is_active === 'boolean') updates.is_active = req.body.is_active;
-  if (typeof req.body?.sort_order === 'number') updates.sort_order = req.body.sort_order;
+  const activeRaw = req.body?.is_active ?? req.body?.isActive;
+  if (typeof activeRaw === 'boolean') updates.is_active = activeRaw;
+  const orderRaw = req.body?.sort_order ?? req.body?.order;
+  if (typeof orderRaw === 'number') updates.sort_order = orderRaw;
 
-  if (typeof req.body?.parent_id === 'number' && req.body.parent_id !== existing.parent_id) {
-    const parent = await ensureParentExists(req.body.parent_id);
+  const newParentId = toOptionalId(req.body?.parent_id ?? req.body?.parentId);
+  if (newParentId === null) {
+    res.status(400).json({ error: 'Invalid parent category id' });
+    return;
+  }
+  if (newParentId !== undefined && newParentId !== existing.parent_id) {
+    const parent = await ensureParentExists(newParentId);
     if (!parent) {
       res.status(404).json({ error: 'Parent category not found' });
       return;
@@ -543,7 +577,7 @@ export async function updateCategoryNode(req: Request, res: Response): Promise<v
   cachedAdminCategoryTree = null;
   cachedCategoryChildren.clear();
 
-  res.json({ data: updated });
+  res.json({ data: withLegacyAliases(updated) });
 }
 
 const collectDescendantIds = async (rootId: number) => {

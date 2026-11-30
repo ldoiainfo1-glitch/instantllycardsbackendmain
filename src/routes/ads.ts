@@ -1,7 +1,16 @@
 import { Router, RequestHandler } from 'express';
-import { authenticate } from '../middleware/auth';
+import multer from 'multer';
+import { authenticate, requireAdminKey } from '../middleware/auth';
 import { requireFeature } from '../middleware/requireFeature';
 import { body } from 'express-validator';
+import {
+  createPortalAd,
+  updatePortalAd,
+  deletePortalAd,
+  getPortalAd,
+  portalAdAnalytics,
+  portalAdImage,
+} from '../controllers/adsPortalCompat';
 import {
   listAds,
   getMyCampaigns,
@@ -48,5 +57,23 @@ router.get('/campaigns/:id/analytics', authenticate, requireFeature('analytics')
 router.get('/campaigns/:id/variants', authenticate, h(getCampaignVariants));
 router.get('/', h(listLegacyAds));
 router.get('/my', authenticate, h(getMyAds));
+
+// InstantllyAds portal (admin-only, except the image redirect which <img> tags need to call anonymously)
+const portalUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => cb(null, file.mimetype.startsWith('image/')),
+}).fields([
+  { name: 'bottomImage', maxCount: 1 },
+  { name: 'fullscreenImage', maxCount: 1 },
+  { name: 'bottomVideo', maxCount: 1 },
+  { name: 'fullscreenVideo', maxCount: 1 },
+]);
+router.get('/image/:id/:type', h(portalAdImage));
+router.get('/analytics/summary', requireAdminKey, h(portalAdAnalytics));
+router.post('/', requireAdminKey, portalUpload, h(createPortalAd));
+router.get('/:id', requireAdminKey, h(getPortalAd));
+router.put('/:id', requireAdminKey, portalUpload, h(updatePortalAd));
+router.delete('/:id', requireAdminKey, h(deletePortalAd));
 
 export default router;

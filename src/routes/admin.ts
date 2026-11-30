@@ -1,5 +1,6 @@
 import { Router, Request, Response, RequestHandler } from "express";
 import { requireAdminKey, AuthRequest } from "../middleware/auth";
+import { listAllPortalAds, listPendingPortalAds } from "../controllers/adsPortalCompat";
 import prisma from "../utils/prisma";
 import { getIo } from "../utils/socket";
 import {
@@ -96,9 +97,17 @@ router.get(
         res.status(404).json({ error: "User not found" });
         return;
       }
+      const { password_hash, push_token, ...safe } = user;
       res.json({
         success: true,
-        user: { ...user, credits: Number(user.credits) },
+        user: {
+          ...safe,
+          _id: String(user.id),
+          credits: Number(user.credits),
+          voucher_balance: Number(user.voucher_balance ?? 0),
+          voucherBalance: Number(user.voucher_balance ?? 0),
+          profilePicture: user.profile_picture,
+        },
       });
     } catch (err) {
       console.error("[admin/users/by-phone]", err);
@@ -346,6 +355,8 @@ router.post(
 
 // ── Ad campaigns ──────────────────────────────────────────────────────────────
 router.get("/ads", h(listAdCampaigns));
+router.get("/ads/all", h(listAllPortalAds));
+router.get("/ads/pending", h(listPendingPortalAds));
 router.get("/ads/:id", async (req, res) => {
   const { getAdCampaignDetails } =
     await import("../controllers/adminController");

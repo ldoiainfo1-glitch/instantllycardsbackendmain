@@ -23,7 +23,8 @@ export const requireAdminKey: RequestHandler = (
   if (header?.startsWith('Bearer ')) {
     try {
       const payload = verifyAccessToken(header.slice(7));
-      if (payload.roles?.includes('admin')) {
+      // The admin-auth login token carries `role: 'admin'`; app user tokens carry `roles: [...]`.
+      if (payload.roles?.includes('admin') || (payload as any).role === 'admin') {
         (req as AuthRequest).user = payload;
         next();
         return;
