@@ -197,28 +197,9 @@ export async function listPromotions(req: Request, res: Response): Promise<void>
   if (category) {
     const matchSet = await buildCategoryMatchSet(category);
     where.category = { hasSome: matchSet };
-
-    // STEP 4 — VERIFY DB VALUES FOR TARGET PROMOTIONS (user_id 652)
-    const promos = await prisma.businessPromotion.findMany({
-      where: { user_id: 652 },
-      select: { id: true, business_name: true, category: true },
-    });
-    console.log('[PROMO-CATEGORIES]', promos);
-
-    // STEP 5 — CHECK MATCH MANUALLY
-    for (const promo of promos) {
-      console.log('[MATCH-CHECK]', {
-        business: promo.business_name,
-        categories: promo.category,
-        intersects: (promo.category as string[]).some((c: string) => matchSet.includes(c)),
-      });
-    }
   }
   if (listingType) where.listing_type = listingType;
   if (status) { delete where.OR; where.status = status; }
-
-  // STEP 6 — PRINT FINAL QUERY WHERE
-  console.log('[FINAL-WHERE]', JSON.stringify(where, null, 2));
 
   const promotions = await prisma.businessPromotion.findMany({
     skip: (page - 1) * limit,
@@ -943,7 +924,7 @@ export async function retryPromotionPayment(req: AuthRequest, res: Response): Pr
 
 export async function listPromotionsNearby(req: Request, res: Response): Promise<void> {
   const page = queryInt(req.query.page, 1);
-  const limit = Math.min(queryInt(req.query.limit, 20), 50);
+  const limit = Math.min(queryInt(req.query.limit, 20), 200);
   const search = queryStr(req.query.search)?.trim() || '';
   const category = queryStr(req.query.category)?.trim() || '';
   const listingType = queryStr(req.query.listing_type)?.trim() || '';
