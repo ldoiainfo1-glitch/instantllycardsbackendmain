@@ -32,6 +32,11 @@ const cardCreateLimit =
         legacyHeaders: false,
       });
 
+const cardPhotos = [
+  body('company_photos').optional().isArray({ max: 10 }).withMessage('company_photos must be a list of up to 10 images'),
+  body('company_photos.*').isString().withMessage('company_photos must contain image URLs'),
+];
+
 router.get('/', h(listCards));
 router.get('/my', authenticate, h(getMyCards));
 router.get('/shared', authenticate, h(getSharedCards));
@@ -41,7 +46,7 @@ router.post(
   '/',
   authenticate,
   cardCreateLimit,
-  [body('full_name').notEmpty().withMessage('full_name required')],
+  [body('full_name').notEmpty().withMessage('full_name required'), ...cardPhotos],
   validate,
   h(createCard)
 );
@@ -56,6 +61,7 @@ router.put(
     body('services').optional().isArray().withMessage('services must be an array'),
     body('personal_country_code').optional().isString().withMessage('personal_country_code must be a string'),
     body('company_country_code').optional().isString().withMessage('company_country_code must be a string'),
+    ...cardPhotos,
   ],
   validate,
   h(updateCard)

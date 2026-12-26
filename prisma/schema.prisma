@@ -175,6 +175,7 @@ model BusinessCard {
   company_maps_link     String?
   message               String?
   company_photo         String?
+  company_photos        String[]               @default([])
   about_business        String?
   offer                 String?
   keywords              String?

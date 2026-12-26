@@ -240,6 +240,8 @@ export async function listPromotions(req: Request, res: Response): Promise<void>
         select: {
           id: true,
           logo_url: true,
+          company_photo: true,
+          company_photos: true,
           services: true,
           offer: true,
           job_title: true,
@@ -1010,6 +1012,8 @@ export async function listPromotionsNearby(req: Request, res: Response): Promise
           select: {
             id: true,
             logo_url: true,
+            company_photo: true,
+            company_photos: true,
             services: true,
             offer: true,
             job_title: true,
@@ -1133,6 +1137,8 @@ export async function listPromotionsNearby(req: Request, res: Response): Promise
         select: {
           id: true,
           logo_url: true,
+          company_photo: true,
+          company_photos: true,
           services: true,
           offer: true,
           job_title: true,
