@@ -316,7 +316,7 @@ describe('POST /api/auth/logout', () => {
 
 // ─── REFRESH TOKEN ROTATION ─────────────────────────────────────────────────
 describe('Refresh token rotation', () => {
-  it('old refresh token no longer works after rotation', async () => {
+  it('keeps the replaced token working, so a lost reply does not sign the phone out', async () => {
     const login = await request(app).post('/api/auth/login').send({
       phone: TEST_PHONE,
       password: TEST_PASSWORD,
@@ -331,8 +331,7 @@ describe('Refresh token rotation', () => {
     expect(rotated.body.refreshToken).toBeDefined();
     expect(rotated.body.refreshToken).not.toBe(oldRefresh);
 
-    // Old token should now be invalid (hash deleted from DB)
     const reuse = await request(app).post('/api/auth/refresh').send({ refreshToken: oldRefresh });
-    expect([401, 403]).toContain(reuse.status);
+    expect(reuse.status).toBe(200);
   });
 });

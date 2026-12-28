@@ -3,7 +3,6 @@ import prisma from '../utils/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { paramInt } from '../utils/params';
 import { jsonSafe } from '../utils/serialize';
-import { normalizePhone } from '../utils/phone';
 
 export async function getProfile(req: AuthRequest, res: Response): Promise<void> {
   const user = await prisma.user.findUnique({
@@ -146,11 +145,12 @@ export async function matchContacts(req: AuthRequest, res: Response): Promise<vo
     return;
   }
 
-  // Use the same normalizePhone used during registration so formats always match
+  // Compare the last 10 digits, so "+91 98765-43210" and "09876543210" both match.
+  // The cap only guards against abuse; phone books with thousands of numbers are normal.
   const cleaned = [...new Set(
-    phones.slice(0, 500)
-      .map((p: any) => normalizePhone(String(p).trim()))
-      .filter(p => p.length >= 7)
+    phones.slice(0, 20000)
+      .map((p: any) => String(p).replace(/\D/g, '').slice(-10))
+      .filter((p: string) => p.length >= 7)
   )];
 
   if (cleaned.length === 0) {
@@ -158,24 +158,13 @@ export async function matchContacts(req: AuthRequest, res: Response): Promise<vo
     return;
   }
 
-  // Query all variants so we match regardless of how the number was stored
-  const variants: string[] = [];
-  for (const p of cleaned) {
-    variants.push(p);
-    variants.push(`+91${p}`);
-    variants.push(`91${p}`);
-    variants.push(`0${p}`);
-  }
+  const users = await prisma.$queryRaw<{ id: number; name: string | null; phone: string; profile_picture: string | null }[]>`
+    SELECT id, name, phone, profile_picture FROM "User"
+    WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = ANY(${cleaned})
+      -- Deleted accounts keep a placeholder like "deleted_12_170..." instead of a number.
+      AND phone ~ '^[+0-9 ().-]+$'`;
 
-  console.log(`[matchContacts] querying ${cleaned.length} unique phones (${variants.length} variants)`);
-
-  const users = await prisma.user.findMany({
-    where: { phone: { in: variants } },
-    select: { id: true, name: true, phone: true, profile_picture: true },
-  });
-
-  console.log(`[matchContacts] found ${users.length} app users`);
-  users.forEach(u => console.log('  matched:', u.id, u.phone));
+  console.log(`[matchContacts] ${cleaned.length} numbers checked, ${users.length} on the app`);
 
   res.json(users);
 }

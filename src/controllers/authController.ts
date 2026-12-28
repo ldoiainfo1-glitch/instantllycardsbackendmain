@@ -14,6 +14,7 @@ import { normalizePhone, phoneVariants } from '../utils/phone';
 import { generateOTP, storeOTP, verifyOTP, sendOTP } from '../utils/otp';
 import { getIO } from '../services/socketService';
 import { sendExpoPushNotification } from '../utils/push';
+import { notify } from '../utils/notify';
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const log = (...args: any[]) => { if (!IS_PROD) console.log(...args); };
@@ -127,6 +128,9 @@ export async function signup(req: Request, res: Response): Promise<void> {
       processReferralReward(referrerId, result.user.id).catch((err) => {
         console.error('[SIGNUP] Referral reward processing failed (non-blocking):', err);
       });
+      notifyReferrer(referrerId, result.user.name ?? result.user.phone ?? 'Your friend').catch((err) => {
+        console.error('[SIGNUP] Could not tell the referrer (non-blocking):', err);
+      });
     }
 
     res.status(201).json({
@@ -170,11 +174,24 @@ export async function signup(req: Request, res: Response): Promise<void> {
       return;
     }
     console.error('[SIGNUP] Failed', err);
-    res.status(500).json({ error: 'Signup failed' });
+    res.status(500).json({ error: 'Could not create account' });
   }
 }
 
 // ── Referral helpers ───────────────────────────────────────────────────────────
+
+/** Tells whoever sent the invite that their contact is now on the app. */
+async function notifyReferrer(referrerId: number, joinedName: string): Promise<void> {
+  const referrer = await prisma.user.findUnique({ where: { id: referrerId }, select: { push_token: true } });
+  await notify({
+    userId: referrerId,
+    pushToken: referrer?.push_token,
+    title: `${joinedName} joined Instantlly`,
+    body: 'They used your invite. Tap to start chatting.',
+    type: 'referral_joined',
+    data: { screen: 'Messaging' },
+  });
+}
 
 function generateReferralCode(): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -347,6 +364,7 @@ export async function login(req: Request, res: Response): Promise<void> {
 // Keyed by old token hash.
 const rotationGrace = new Map<string, { accessToken: string; refreshToken: string; expiresAt: number }>();
 const ROTATION_GRACE_MS = 30_000;
+const REPLACED_TOKEN_MS = 30 * 24 * 60 * 60 * 1000;
 
 function pruneGrace() {
   const now = Date.now();
@@ -390,7 +408,7 @@ export async function refresh(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // Rotate: issue new tokens, store in DB, delete old row, and cache the
+  // Rotate: issue new tokens, store in DB, retire the old row, and cache the
   // mapping old→new for the grace window.
   const roles = await getUserRoles(payload.userId);
   const newAccess = signAccessToken({ userId: payload.userId, roles });
@@ -403,7 +421,15 @@ export async function refresh(req: Request, res: Response): Promise<void> {
       expires_at: refreshTokenExpiry(),
     },
   });
-  await prisma.refreshToken.deleteMany({ where: { id: stored.id } });
+  // Keep the old token usable for a while: if the phone never receives this
+  // reply, it still holds the old one and must not be signed out.
+  await prisma.refreshToken.updateMany({
+    where: { id: stored.id },
+    data: { expires_at: new Date(Date.now() + REPLACED_TOKEN_MS) },
+  });
+  await prisma.refreshToken.deleteMany({
+    where: { user_id: payload.userId, expires_at: { lt: new Date() } },
+  });
 
   rotationGrace.set(tokenHash, {
     accessToken: newAccess,
