@@ -22,6 +22,7 @@ model User {
   push_token                 String?
   platform                   String?
   push_token_updated_at      DateTime?
+  last_seen_at               DateTime?
   credits                    BigInt?                @default(0)
   credits_expiry_date        DateTime?
   referral_code              String?                @unique
@@ -1844,6 +1845,8 @@ enum InviteStatus {
 enum MessageType {
   text
   image
+  video
+  audio
   file
   location
   card

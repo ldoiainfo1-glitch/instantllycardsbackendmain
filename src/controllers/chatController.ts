@@ -1,6 +1,9 @@
 import { Response } from 'express';
 import prisma from '../prismaClient';
 import { AuthRequest } from '../middleware/auth';
+import { getIO } from '../services/socketService';
+import { isOnline } from '../services/presence';
+import { DELETED_TEXT, formatMessage } from '../utils/chatMessages';
 
 /** GET /api/chats — list user's conversations */
 export async function getConversations(req: AuthRequest, res: Response) {
@@ -39,8 +42,9 @@ export async function getConversations(req: AuthRequest, res: Response) {
         lastMessage: chat.last_message
           ? {
               id: chat.last_message.id,
-              content: chat.last_message.content,
-              messageType: chat.last_message.message_type,
+              content: chat.last_message.is_deleted ? DELETED_TEXT : chat.last_message.content,
+              messageType: chat.last_message.is_deleted ? 'text' : chat.last_message.message_type,
+              metadata: chat.last_message.is_deleted ? null : chat.last_message.metadata,
               senderId: chat.last_message.sender_id,
               senderName: chat.last_message.sender?.name,
               createdAt: chat.last_message.created_at,
@@ -74,7 +78,7 @@ export async function getChatMessages(req: AuthRequest, res: Response) {
     if (!participant) return res.status(403).json({ error: 'Not a participant in this chat' });
 
     // Mark incoming messages as read when the user opens/fetches this chat.
-    await prisma.$transaction([
+    const [read] = await prisma.$transaction([
       prisma.message.updateMany({
         where: {
           chat_id: chatId,
@@ -96,29 +100,31 @@ export async function getChatMessages(req: AuthRequest, res: Response) {
     ]);
 
     const messages = await prisma.message.findMany({
-      where: { chat_id: chatId, is_deleted: false },
+      where: { chat_id: chatId },
       include: { sender: { select: { id: true, name: true, phone: true, profile_picture: true } } },
       orderBy: { created_at: 'desc' },
       take: limit,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
 
-    const formatted = messages.reverse().map((msg) => ({
-      id: msg.id,
-      senderId: msg.sender_id,
-      receiverId: msg.receiver_id,
-      chatId: msg.chat_id,
-      content: msg.content,
-      messageType: msg.message_type,
-      isRead: msg.is_read,
-      readAt: msg.read_at,
-      isDelivered: msg.is_delivered,
-      deliveredAt: msg.delivered_at,
-      localMessageId: msg.local_message_id,
-      metadata: msg.metadata,
-      createdAt: msg.created_at,
-      sender: { id: msg.sender.id, name: msg.sender.name, phone: msg.sender.phone, avatar: msg.sender.profile_picture },
-    }));
+    if (read?.count) {
+      const senders = new Set(messages.filter((m) => m.sender_id !== userId).map((m) => m.sender_id));
+      for (const id of senders) getIO()?.to(`user:${id}`).emit('chat:read', { chatId, userId });
+    }
+
+    // Quotes of messages that were later deleted must not keep showing their text.
+    const quoted = messages.map((m: any) => m.metadata?.replyTo?.id).filter(Boolean);
+    const gone = quoted.length
+      ? new Set((await prisma.message.findMany({ where: { id: { in: quoted }, is_deleted: true }, select: { id: true } })).map((m) => m.id))
+      : new Set<number>();
+
+    const formatted = messages.reverse().map((msg: any) => {
+      const out = formatMessage(msg);
+      if (out.metadata?.replyTo && gone.has(out.metadata.replyTo.id)) {
+        out.metadata = { ...out.metadata, replyTo: { ...out.metadata.replyTo, preview: DELETED_TEXT } };
+      }
+      return out;
+    });
 
     const nextCursor = messages.length === limit ? messages[0].id : null;
 
@@ -186,6 +192,27 @@ export async function findOrCreateChat(req: AuthRequest, res: Response) {
   } catch (err: any) {
     console.error('findOrCreateChat error:', err);
     res.status(500).json({ error: 'Failed to create chat' });
+  }
+}
+
+/** GET /api/chats/:chatId/presence — is the other person online, or when were they last */
+export async function getPresence(req: AuthRequest, res: Response) {
+  try {
+    const userId = req.user!.userId;
+    const chatId = parseInt(req.params.chatId as string);
+    const participants = await prisma.chatParticipant.findMany({
+      where: { chat_id: chatId },
+      select: { user_id: true, user: { select: { last_seen_at: true } } },
+    });
+    if (!participants.some((p) => p.user_id === userId)) {
+      return res.status(403).json({ error: 'Not a participant in this chat' });
+    }
+    const other = participants.find((p) => p.user_id !== userId);
+    if (!other) return res.json({ online: false, lastSeen: null });
+    res.json({ userId: other.user_id, online: isOnline(other.user_id), lastSeen: other.user?.last_seen_at ?? null });
+  } catch (err: any) {
+    console.error('getPresence error:', err);
+    res.status(500).json({ error: 'Failed to get presence' });
   }
 }
 

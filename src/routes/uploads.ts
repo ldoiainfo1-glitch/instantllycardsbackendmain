@@ -3,6 +3,7 @@ import multer from 'multer';
 import { authenticate } from '../middleware/auth';
 import { AuthRequest } from '../middleware/auth';
 import { uploadToS3 } from '../utils/s3';
+import { presignChatUpload, MAX_CHAT_FILE_BYTES } from '../utils/chatUpload';
 
 const router = Router();
 
@@ -109,5 +110,25 @@ router.post(
     }
   }
 );
+
+// Chat files of any type: returns a direct-to-S3 upload link.
+router.post('/chat-file', authenticate, async (req: Request, res: Response): Promise<void> => {
+  const { name, contentType, size } = req.body || {};
+  if (typeof name !== 'string' || !name || !Number.isInteger(size) || size <= 0) {
+    res.status(400).json({ error: 'name and size are required' });
+    return;
+  }
+  if (size > MAX_CHAT_FILE_BYTES) {
+    res.status(413).json({ error: 'Files can be up to 100 MB' });
+    return;
+  }
+  try {
+    const userId = (req as AuthRequest).user!.userId;
+    res.json(await presignChatUpload(userId, name, String(contentType || 'application/octet-stream'), size));
+  } catch (err: any) {
+    console.error('[Upload] Chat file link failed:', err.message);
+    res.status(500).json({ error: 'Upload failed' });
+  }
+});
 
 export default router;

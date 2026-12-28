@@ -5,6 +5,8 @@ import {
   sendExpoPushNotification,
   sendExpoPushNotificationBatch,
 } from "../utils/push";
+import { connected, disconnected, isOnline } from "./presence";
+import { registerCallHandlers, handleOffline } from "./callService";
 
 interface AuthSocket extends Socket {
   userId?: number;
@@ -41,6 +43,28 @@ export function initSocketService(io: Server) {
 
     // Join personal room for targeted events
     socket.join(`user:${userId}`);
+    connected(userId);
+    registerCallHandlers(io, socket, userId);
+
+    // "… is typing" goes only to the other person in the chat
+    socket.on("chat:typing", async (data: { chatId?: number; typing?: boolean }) => {
+      try {
+        const chatId = Number(data?.chatId);
+        if (!Number.isInteger(chatId)) return;
+        const participants = await prisma.chatParticipant.findMany({
+          where: { chat_id: chatId },
+          select: { user_id: true },
+        });
+        if (!participants.some((p) => p.user_id === userId)) return;
+        for (const p of participants) {
+          if (p.user_id !== userId) {
+            io.to(`user:${p.user_id}`).emit("chat:typing", { chatId, userId, typing: !!data.typing });
+          }
+        }
+      } catch (err) {
+        console.error("[Socket] chat:typing error:", err);
+      }
+    });
 
     // Join a chat room
     socket.on("chat:join", (chatId: number) => {
@@ -315,6 +339,12 @@ export function initSocketService(io: Server) {
 
     socket.on("disconnect", () => {
       console.log(`[Socket] User ${userId} disconnected`);
+      if (disconnected(userId)) {
+        prisma.user
+          .update({ where: { id: userId }, data: { last_seen_at: new Date() } })
+          .catch(() => {});
+        handleOffline(io, userId, isOnline);
+      }
     });
   });
 }

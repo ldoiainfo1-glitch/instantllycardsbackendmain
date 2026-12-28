@@ -28,6 +28,7 @@ import { startScheduledJobs } from "./jobs/scheduler";
 import chatRoutes from "./routes/chats";
 import groupRoutes from "./routes/groups";
 import messageRoutes from "./routes/messages";
+import callRoutes from "./routes/calls";
 import notificationRoutes from "./routes/notifications";
 import { initSocketService } from "./services/socketService";
 import webhookRoutes from "./routes/webhooks";
@@ -178,6 +179,7 @@ app.use("/api/credits", creditRoutes);
 app.use("/api/chats", chatRoutes);
 app.use("/api/groups", groupRoutes);
 app.use("/api/messages", messageRoutes);
+app.use("/api/calls", callRoutes);
 app.use("/api/notifications", notificationRoutes);
 
 // Socket.IO — real-time chat with auth
