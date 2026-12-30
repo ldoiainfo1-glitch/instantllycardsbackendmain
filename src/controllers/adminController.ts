@@ -307,7 +307,8 @@ export async function listUsers(req: AuthRequest, res: Response): Promise<void> 
 export async function listBusinesses(req: AuthRequest, res: Response): Promise<void> {
   const status = req.query.approval_status as string | undefined;
   const where: any = {};
-  if (status && status !== 'all') where.approval_status = status;
+  // Untouched starter cards are drafts; there is nothing for an admin to review.
+  where.approval_status = status && status !== 'all' ? status : { not: 'draft' };
 
   const cards = await prisma.businessCard.findMany({
     where,

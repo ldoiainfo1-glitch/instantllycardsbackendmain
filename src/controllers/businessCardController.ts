@@ -182,6 +182,8 @@ export async function updateCard(req: AuthRequest, res: Response): Promise<void>
       res.status(403).json({ error: 'Forbidden' }); return;
     }
     const data = pickCardFields(req.body);
+    // Editing the starter card submits it for approval, like any new card.
+    if (card.approval_status === 'draft') data.approval_status = 'pending';
     const updated = await prisma.businessCard.update({ where: { id }, data });
     res.json(updated);
   } catch (err) {

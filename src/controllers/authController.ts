@@ -101,6 +101,21 @@ export async function signup(req: Request, res: Response): Promise<void> {
       await tx.userRole.create({ data: { user_id: user.id, role } });
       log(`[SIGNUP] Role assigned — userId: ${user.id}, role: ${role}`);
 
+      // Everyone starts with a card of their name and number. It stays a draft,
+      // off public listings, until they edit it and it goes for approval.
+      const digits = String(normalizedPhone).replace(/\D/g, '');
+      await tx.businessCard.create({
+        data: {
+          user_id: user.id,
+          full_name: name?.trim() || digits.slice(-10),
+          phone: digits.slice(-10),
+          personal_country_code: `+${digits.slice(0, -10) || '91'}`,
+          email: email || null,
+          is_default: true,
+          approval_status: 'draft',
+        },
+      });
+
       const accessToken = signAccessToken({ userId: user.id, roles });
       const refreshToken = signRefreshToken({ userId: user.id, roles });
 
