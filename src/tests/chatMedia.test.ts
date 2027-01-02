@@ -6,6 +6,10 @@ const db = {
   chat: { findFirst: jest.fn(), update: jest.fn() },
   chatParticipant: { updateMany: jest.fn() },
   user: { findUnique: jest.fn() },
+  group: { update: jest.fn(), findUnique: jest.fn() },
+  groupMember: { findUnique: jest.fn(), findMany: jest.fn(), updateMany: jest.fn() },
+  businessCard: { findUnique: jest.fn() },
+  sharedCard: { findMany: jest.fn(), updateMany: jest.fn(), createMany: jest.fn() },
 };
 jest.mock('../prismaClient', () => ({ __esModule: true, default: db }));
 jest.mock('../middleware/auth', () => ({
@@ -81,6 +85,27 @@ it('quotes the replied message only from the same chat', async () => {
 
   expect(db.message.findFirst.mock.calls[0][0].where).toMatchObject({ id: 3, chat_id: 5 });
   expect(db.message.create.mock.calls[0][0].data.metadata.replyTo).toEqual({ id: 3, senderId: 2, senderName: 'B', preview: 'Hello' });
+});
+
+it('lists a card posted in a group as sent to every other member', async () => {
+  db.groupMember.findUnique.mockResolvedValue({ id: 1 });
+  db.groupMember.findMany.mockResolvedValue([
+    { user_id: 2, user: { name: 'B' } },
+    { user_id: 3, user: { name: 'C' } },
+  ]);
+  db.group.findUnique.mockResolvedValue({ name: 'Expo' });
+  db.businessCard.findUnique.mockResolvedValue({ id: 7, full_name: 'Asha' });
+  db.user.findUnique.mockResolvedValue({ name: 'A' });
+  db.sharedCard.findMany.mockResolvedValue([{ recipient_id: '2' }]);
+
+  const res = await send({ receiverId: undefined, groupId: 4, messageType: 'card', content: JSON.stringify({ id: '7', full_name: 'Asha' }) });
+
+  expect(res.status).toBe(201);
+  expect(db.sharedCard.createMany.mock.calls[0][0].data).toEqual([
+    expect.objectContaining({ card_id: 7, sender_id: '1', recipient_id: '3', message: 'Shared in group Expo' }),
+  ]);
+  expect(db.sharedCard.updateMany).toHaveBeenCalled();
+  expect(emit).toHaveBeenCalledWith('card:shared', { sender_id: '1' });
 });
 
 it('lets only the sender delete a message for everyone', async () => {

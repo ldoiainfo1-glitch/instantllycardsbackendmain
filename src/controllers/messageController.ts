@@ -5,6 +5,7 @@ import { getIO } from '../services/socketService';
 import { sendExpoPushNotification } from '../utils/push';
 import { MESSAGE_TYPES, cleanMetadata, formatMessage, previewText } from '../utils/chatMessages';
 import { isChatFileUrl } from '../utils/chatUpload';
+import { recordGroupCardShares } from '../utils/groupCardShares';
 
 const SENDER = { select: { id: true, name: true, phone: true, profile_picture: true } };
 
@@ -74,6 +75,15 @@ export async function sendMessage(req: AuthRequest, res: Response) {
         where: { group_id: groupId, user_id: { not: userId } },
         data: { unread_count: { increment: 1 } },
       });
+
+      if (meta.isCard) {
+        try {
+          const reached = await recordGroupCardShares(userId, groupId, content);
+          reached.forEach((id) => getIO()?.to(`user:${id}`).emit('card:shared', { sender_id: String(userId) }));
+        } catch (err) {
+          console.error('[GROUP-CARD] Could not record the share', err);
+        }
+      }
 
       try {
         const io = getIO();
